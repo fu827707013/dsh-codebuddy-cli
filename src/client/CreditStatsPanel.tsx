@@ -496,6 +496,34 @@ function usageAccountFor(status: CodeBuddyCreditStats, accountId: string | null)
   return status.accounts.find(account => account.accountId === accountId)
 }
 
+/** Last statistics document, kept for the session so opening the tab is instant. */
+let cachedStats: CodeBuddyCreditStats | undefined
+let pendingStats: Promise<CodeBuddyCreditStats | undefined> | undefined
+
+function requestCreditStats(refresh: boolean): Promise<CodeBuddyCreditStats> {
+  return fetch(CODEBUDDY_CREDIT_STATS_PATH, {
+    method: refresh ? 'POST' : 'GET',
+    headers: refresh ? { 'content-type': 'application/json', accept: 'application/json' } : { accept: 'application/json' },
+    credentials: 'same-origin',
+    ...refresh ? { body: JSON.stringify({ refresh: true }) } : {},
+  }).then(async response => {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    return await response.json() as CodeBuddyCreditStats
+  })
+}
+
+/**
+ * Warm the statistics cache as soon as the card knows it is signed in, so
+ * the credit-statistics tab renders its content instead of a spinner.
+ * Concurrent callers share one request; failures leave the cache cold.
+ */
+export function prefetchCreditStats(): void {
+  if (cachedStats !== undefined || pendingStats !== undefined) return
+  pendingStats = requestCreditStats(false)
+    .then(value => { cachedStats = value; return value })
+    .catch(() => undefined)
+    .finally(() => { pendingStats = undefined })
+}
 /** Load state of the statistics document. */
 type Load =
   | { phase: 'loading' }
@@ -515,7 +543,7 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
   onChanged: () => void
   t: CreditStatsPanelInjected['t']
 }): React.ReactNode {
-  const [load, setLoad] = useState<Load>({ phase: 'loading' })
+  const [load, setLoad] = useState<Load>(cachedStats === undefined ? { phase: 'loading' } : { phase: 'ok', value: cachedStats })
   const [trendRange, setTrendRange] = useState<RangeKey>('30d')
   const [trendAccount, setTrendAccount] = useState<string | null>(null)
   const [modelRange, setModelRange] = useState<RangeKey>('30d')
@@ -530,16 +558,13 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
   }, [])
 
   const fetchStats = useCallback(async (refresh: boolean): Promise<void> => {
-    setLoad({ phase: 'loading' })
+    // A warm cache keeps the panel on screen while the refresh runs; only a
+    // cold start falls back to the skeleton.
+    if (cachedStats !== undefined && !refresh) setLoad({ phase: 'ok', value: cachedStats })
+
     try {
-      const response = await fetch(CODEBUDDY_CREDIT_STATS_PATH, {
-        method: refresh ? 'POST' : 'GET',
-        headers: refresh ? { 'content-type': 'application/json', accept: 'application/json' } : { accept: 'application/json' },
-        credentials: 'same-origin',
-        ...refresh ? { body: JSON.stringify({ refresh: true }) } : {},
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const value = await response.json() as CodeBuddyCreditStats
+      const value = await requestCreditStats(refresh)
+      cachedStats = value
       if (mounted.current) setLoad({ phase: 'ok', value })
       if (refresh) onChanged()
     } catch (error: unknown) {
@@ -641,8 +666,29 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
       ) : null}
 
       {load.phase === 'loading' && status === undefined ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '20px 0', fontSize: 13, color: 'var(--dsw-alias-label-secondary)' }}>
-          {t('statsLoading')}
+        <div aria-busy="true" aria-label={t('statsLoading')}>
+          <div className={css.statsSummaryGrid}>
+            {[0, 1, 2, 3].map(index => (
+              <div key={index} className={css.skeletonMetric}>
+                <div className={cx(css.skeletonLine, css.skeletonLineShort)} />
+                <div className={css.skeletonLine} />
+              </div>
+            ))}
+          </div>
+          <div className={css.statsPanelCard}>
+            <div className={css.statsPanelHeader}>
+              <div className={cx(css.skeletonLine, css.skeletonTitle)} />
+            </div>
+            <div className={css.skeletonChart} />
+          </div>
+          <div className={css.statsPanelCard}>
+            <div className={css.statsPanelHeader}>
+              <div className={cx(css.skeletonLine, css.skeletonTitle)} />
+            </div>
+            {[0, 1, 2].map(index => (
+              <div key={index} className={css.skeletonRow} />
+            ))}
+          </div>
         </div>
       ) : status !== undefined ? (
         <>

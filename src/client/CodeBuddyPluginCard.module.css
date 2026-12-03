@@ -134,19 +134,58 @@
 .panels {
   margin-top: 10px;
   max-height: min(62vh, 560px);
+}
+
+/* Overlay scrolling: the native bar is hidden and a thin thumb floats over
+   the content, so appearing/disappearing on a tab change never reflows the
+   right-aligned controls in the header. */
+.scrollHost {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.scrollBody {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
+}
+
+.scrollBody::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.scrollOverlay {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  bottom: 2px;
+  width: 8px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.scrollThumb {
+  position: absolute;
+  right: 0;
+  width: 6px;
+  border-radius: 3px;
+  background: var(--dsw-alias-label-dimmed);
+  opacity: 0.5;
 }
 
 /* The full-page panel scrolls itself (.panel), so the card body must not add a
    second rail there — the reader would face two scrollbars. The head still
    pins exactly, because .panel is a real scroll container. */
+/* Inside the full-page settings shell the outer scroll viewport owns the
+   view, so the card must not open a second one. */
 .panel .panels {
   max-height: none;
-  overflow: visible;
-  scrollbar-gutter: auto;
 }
 
 /* —— Floating "check in all" action (accounts tab) ——
@@ -1162,9 +1201,17 @@
  */
 .panel {
   height: 100%;
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   padding: 16px 24px 32px;
   box-sizing: border-box;
+}
+
+/* The single scroll viewport of the panel: the masthead stays put above it. */
+.panelScroll {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .panelMasthead {
@@ -1455,4 +1502,51 @@
 
 .contextReset:hover {
   color: var(--dsw-alias-label-primary);
+}
+
+/* —— Credit-statistics skeleton (drawn before the first fetch resolves) —— */
+.skeletonMetric {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.skeletonLine,
+.skeletonChart,
+.skeletonRow {
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-3);
+  animation: skeletonPulse 1.4s ease-in-out infinite;
+}
+
+.skeletonLine {
+  height: 10px;
+}
+
+.skeletonLineShort {
+  width: 44%;
+}
+
+.skeletonTitle {
+  width: 132px;
+  height: 12px;
+}
+
+.skeletonChart {
+  height: 150px;
+  margin-top: 10px;
+}
+
+.skeletonRow {
+  height: 12px;
+  margin-top: 10px;
+}
+
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.8; }
 }

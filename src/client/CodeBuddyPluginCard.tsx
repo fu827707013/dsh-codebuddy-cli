@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 // renders as an empty tab. `Regular` is the 14px-weight default the host's own
 // plugins use.
 import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { OverlayScroll } from './OverlayScroll.tsx'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import {
@@ -34,7 +35,7 @@ import { DEFAULT_DOCK_SEGMENTS } from './credit-line.ts'
 import css from './CodeBuddyPluginCard.module.css'
 import { AccountCards } from './AccountCard.tsx'
 import { CodeBuddyEntriesTab } from './CodeBuddyEntriesTab.tsx'
-import { CreditStatsPanel } from './CreditStatsPanel.tsx'
+import { CreditStatsPanel, prefetchCreditStats } from './CreditStatsPanel.tsx'
 
 /** Localized copy injected by the browser-plugin registration. */
 export interface CodeBuddyPluginCardInjected {
@@ -786,6 +787,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       if (mounted.current && signal?.aborted !== true) {
         cachedStatus = value as CodeBuddyWebStatus
+        if ((cachedStatus as CodeBuddyWebStatus).status === 'signed-in') prefetchCreditStats()
         setStatus(cachedStatus)
       }
     } catch (error: unknown) {
@@ -893,7 +895,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
 
               {/* The head above is chrome; only this box scrolls, so the tab strip
                   cannot move by a pixel while its panel is being read. */}
-              <div className={css.panels}>
+              <OverlayScroll className={css.panels}>
               {tab === 'accounts' ? (
                 <div role="tabpanel">
                   <AccountCards
@@ -957,7 +959,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                   <CodeBuddyEntriesTab t={t} />
                 </div>
               ) : null}
-              </div>
+              </OverlayScroll>
             </div>
           </div>
   )
