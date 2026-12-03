@@ -164,7 +164,7 @@ function CheckInAllFab({ accounts, onChanged, t }: {
     ? t('checkingIn')
     : pending.length === 0 ? t('checkInAllDone') : t('checkInAll')
   return (
-    <div className={css.fabRow}>
+    <>
       {note === undefined ? null : <span className={css.fabNote}>{note}</span>}
       <button
         type="button"
@@ -179,32 +179,10 @@ function CheckInAllFab({ accounts, onChanged, t }: {
         </svg>
         <span>{label}</span>
       </button>
-    </div>
+    </>
   )
 }
 
-/**
- * One model offer row: name, promotional badges, and the billing rate.
- */
-function ModelOfferRow({ model, t }: {
-  model: CodeBuddyWebModelBadge
-  t: CodeBuddyPluginCardInjected['t']
-}): React.ReactNode {
-  return (
-    <div>
-      <div className={css.quotaLabel}>
-        <span>{model.name}</span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {model.badges?.map(badge => (
-            <span key={badge} className={css.badge}>{modelBadgeLabel(badge, t)}</span>
-          ))}
-          {model.free === true ? <span className={css.badge}>{t('freeModel')}</span> : null}
-        </span>
-      </div>
-      {model.credits === undefined ? null : <span className={css.bodyText}>{t('rate', { rate: model.credits })}</span>}
-    </div>
-  )
-}
 
 /**
  * One model's context cap, rendered inside its tile.
@@ -366,55 +344,59 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
 
   const checked = new Set(draft)
   const all = selection.choices.length
-  const wire: readonly string[] = draft.length === all ? [] : draft
-  const stored = selection.choices.filter(choice => choice.enabled).map(choice => choice.id)
-  const dirty = selection.restricted
-    ? draft.length !== stored.length || draft.some(id => !stored.includes(id))
-    : draft.length !== all
+  const queue = useRef<Promise<void>>(Promise.resolve())
 
-  const toggle = (id: string): void => {
+  /**
+   * Write the given selection and let the Host answer re-seed the draft. Every
+   * toggle is a write: the picker is a saved preference, not a form, so a Save
+   * button would only add a step users forget to take.
+   */
+  const commit = (next: readonly string[]): void => {
+    setDraft(next)
     setSaved(false)
     setError(undefined)
-    setDraft(current => current.includes(id) ? current.filter(entry => entry !== id) : [...current, id])
+    if (!selection.writable) return
+    const wire: readonly string[] = next.length === all ? [] : next
+    // Clicks can land faster than the Host answers; chain the writes so the
+    // last one wins instead of two answers overwriting each other.
+    queue.current = queue.current.then(async (): Promise<void> => {
+      setSaving(true)
+      try {
+        const response = await fetch(CODEBUDDY_MODELS_PATH, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ enabledModels: wire }),
+        })
+        if (!response.ok) {
+          const detail: unknown = await response.json().catch(() => undefined)
+          const message = typeof (detail as { error?: unknown } | undefined)?.error === 'string'
+            ? (detail as { error: string }).error
+            : `HTTP ${String(response.status)}`
+          throw new Error(message)
+        }
+        const body: unknown = await response.json().catch(() => undefined)
+        const landed = (body as { selection?: CodeBuddyWebModelSelection } | undefined)?.selection
+        setSavedKey(landed === undefined
+          ? undefined
+          : landed.choices.filter(choice => choice.enabled).map(choice => choice.id).join(','))
+        setSaved(true)
+        onSaved?.()
+      } catch (cause: unknown) {
+        setError(cause instanceof Error ? cause.message : t('requestFailed'))
+      } finally {
+        setSaving(false)
+      }
+    })
   }
 
-  const save = async (): Promise<void> => {
-    setSaving(true)
-    setError(undefined)
-    try {
-      const response = await fetch(CODEBUDDY_MODELS_PATH, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', accept: 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ enabledModels: wire }),
-      })
-      if (!response.ok) {
-        const detail: unknown = await response.json().catch(() => undefined)
-        const message = typeof (detail as { error?: unknown } | undefined)?.error === 'string'
-          ? (detail as { error: string }).error
-          : `HTTP ${String(response.status)}`
-        throw new Error(message)
-      }
-      const body: unknown = await response.json().catch(() => undefined)
-      const landed = (body as { selection?: CodeBuddyWebModelSelection } | undefined)?.selection
-      setSavedKey(landed === undefined
-        ? undefined
-        : landed.choices.filter(choice => choice.enabled).map(choice => choice.id).join(','))
-      setSaved(true)
-      onSaved?.()
-    } catch (cause: unknown) {
-      setError(cause instanceof Error ? cause.message : t('requestFailed'))
-    } finally {
-      setSaving(false)
-    }
+  const toggle = (id: string): void => {
+    commit(draft.includes(id) ? draft.filter(entry => entry !== id) : [...draft, id])
   }
 
   const disabled = !selection.writable || saving
   return (
     <div className={css.quotaList}>
-      <p className={css.bodyText} style={{ margin: 0 }}>
-        {selection.restricted ? t('optionalModelsHint') : t('optionalModelsAllHint')}
-      </p>
       {selection.staleModels === undefined || selection.staleModels.length === 0 ? null : (
         <p className={cx(css.bodyText, css.staleNote)} style={{ margin: 0 }}>
           {t('optionalModelsStale', { count: selection.staleModels.length, ids: selection.staleModels.join(', ') })}
@@ -457,27 +439,13 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
           </div>
         ))}
       </div>
-      {contextWindows === undefined ? null : (
-        <p className={css.bodyText} style={{ margin: 0 }}>
-          {selection.writable ? t('contextWindowHint') : t('contextWindowReadOnly')}
-        </p>
-      )}
       <div className={css.choiceActions}>
-        <button
-          type="button"
-          className={css.choiceSave}
-          disabled={disabled || !dirty}
-          onClick={() => { void save() }}
-        >
-          {saving ? t('optionalModelsSaving') : t('optionalModelsSave')}
-        </button>
         <button
           type="button"
           className={css.refresh}
           disabled={disabled || draft.length === all}
           onClick={() => {
-            setSaved(false)
-            setDraft(selection.choices.map(choice => choice.id))
+            commit(selection.choices.map(choice => choice.id))
           }}
         >
           {t('optionalModelsSelectAll')}
@@ -487,18 +455,14 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
           className={css.refresh}
           disabled={disabled || draft.length === 0}
           onClick={() => {
-            setSaved(false)
-            setDraft([])
+            commit([])
           }}
         >
           {t('optionalModelsClear')}
         </button>
-        {saved && !dirty ? <span className={css.bodyText} style={{ margin: 0 }}>{t('optionalModelsSaved')}</span> : null}
+        {saved ? <span className={css.bodyText} style={{ margin: 0 }}>{t('optionalModelsSaved')}</span> : null}
       </div>
       {!selection.writable ? <p className={css.bodyText}>{t('optionalModelsReadOnly')}</p> : null}
-      {selection.writable && draft.length === 0
-        ? <p className={css.bodyText}>{t('optionalModelsEmptyWarning')}</p>
-        : null}
       {error === undefined ? null : <p className={css.bodyError}>{t('optionalModelsSaveFailed', { message: error })}</p>}
     </div>
   )
@@ -655,9 +619,7 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
           {saved && !saving ? <span className={css.bodyText}> {t('dockPreferenceSaved')}</span> : null}
         </span>
       </label>
-      <p className={css.bodyText}>{t('dockPreferenceHint')}</p>
-      <p className={css.bodyText} style={{ marginTop: 12 }}>{t('dockSegmentsHint')}</p>
-      <div className={css.quotaList} style={{ marginTop: 8 }}>
+      <div className={css.dockSegmentGrid}>
         {CODEBUDDY_DOCK_SEGMENTS.map(segment => (
           <label
             key={segment}
@@ -674,13 +636,19 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
           </label>
         ))}
       </div>
-      <p className={css.bodyText}>{t('dockSegmentsEmpty')}</p>
       {writable ? null : <p className={css.bodyText}>{t('dockPreferenceReadOnly')}</p>}
       {error === undefined ? null : <p className={css.bodyError}>{t('dockPreferenceSaveFailed', { message: error })}</p>}
     </div>
   )
 }
 /** Render CodeBuddy sign-in state and the tabbed panel as one expandable card. */
+/**
+ * Last status document read in this host process. Reopening the settings card
+ * seeds from it so the accounts tab does not flash "signed out" while the
+ * fresh read is in flight; the read still runs and replaces it.
+ */
+let cachedStatus: CodeBuddyWebStatus | undefined
+
 /**
  * The working body shared by both configuration surfaces.
  *
@@ -696,7 +664,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   // me the data" — gating the read behind a local flag that nothing flips left
   // the Plugins-page view permanently stuck on its initial signed-out state.
   const [tab, setTab] = useState<CardTab>('accounts')
-  const [status, setStatus] = useState<CodeBuddyWebStatus>({ status: 'signed-out' })
+  const [status, setStatus] = useState<CodeBuddyWebStatus>(cachedStatus ?? { status: 'signed-out' })
   const [busy, setBusy] = useState(false)
   const mounted = useRef(true)
 
@@ -714,7 +682,10 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
       })
       const value: unknown = await response.json().catch(() => undefined)
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      if (mounted.current && signal?.aborted !== true) setStatus(value as CodeBuddyWebStatus)
+      if (mounted.current && signal?.aborted !== true) {
+        cachedStatus = value as CodeBuddyWebStatus
+        setStatus(cachedStatus)
+      }
     } catch (error: unknown) {
       if (mounted.current && signal?.aborted !== true) {
         setStatus({ status: 'error', message: error instanceof Error ? error.message : t('requestFailed') })
@@ -827,8 +798,8 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                     accounts={accounts}
                     onChanged={handleChanged}
                     t={t as unknown as import('./AccountCard.tsx').AccountCardInjected['t']}
+                    footer={<CheckInAllFab accounts={accounts} onChanged={handleChanged} t={t} />}
                   />
-                  <CheckInAllFab accounts={accounts} onChanged={handleChanged} t={t} />
                 </div>
               ) : null}
 
@@ -858,11 +829,6 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                       onSaved={() => { void refresh() }}
                       t={t}
                     />
-                  ) : null}
-                  {signedIn && status.models !== undefined && status.models.length > 0 ? (
-                    <div className={css.quotaList}>
-                      {status.models.map(model => <ModelOfferRow key={model.id} model={model} t={t} />)}
-                    </div>
                   ) : null}
                 </div>
               ) : null}
