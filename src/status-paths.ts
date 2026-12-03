@@ -129,6 +129,27 @@ export interface CodeBuddyCheckInOutcome {
 }
 
 /**
+ * Plugin-owned auto-check-in preference endpoint.
+ *
+ * The settings tab writes `{ enabled?, time? }` here; the host persists it in
+ * the plugin's settings section and runs the scheduled check-in itself, so the
+ * preference survives a restart and is editable outside the card as well.
+ */
+export const CODEBUDDY_AUTO_CHECK_IN_PATH = '/plugins/dsh-codebuddy-cli/auto-check-in'
+
+/** The stored auto-check-in preference, `time` as local `HH:mm`. */
+export interface CodeBuddyAutoCheckIn {
+  enabled: boolean
+  time: string
+}
+
+/** Optional patch the settings tab sends; an absent field is left untouched. */
+export interface CodeBuddyAutoCheckInPatch {
+  enabled?: boolean
+  time?: string
+}
+
+/**
  * The provider id this plugin registers in the Harness LLM seam.
  *
  * Shared with the browser half so the composer dock can match the session's
@@ -474,6 +495,13 @@ export type CodeBuddyWebStatus =
     dockSegments?: readonly CodeBuddyDockSegment[]
     /** Whether the Host can persist `dockSegments`. */
     dockSegmentsWritable?: boolean
+    /**
+     * Daily auto-check-in preference. Carried on every document kind because
+     * the settings tab edits it while signed out too.
+     */
+    autoCheckIn?: CodeBuddyAutoCheckIn
+    /** Whether the Host can persist `autoCheckIn`. */
+    autoCheckInWritable?: boolean
   }
   | {
     status: 'signed-in'
@@ -499,6 +527,10 @@ export type CodeBuddyWebStatus =
     dockSegments?: readonly CodeBuddyDockSegment[]
     /** See the signed-out variant: whether the segment choice can be saved. */
     dockSegmentsWritable?: boolean
+    /** See the signed-out variant: the daily auto-check-in preference. */
+    autoCheckIn?: CodeBuddyAutoCheckIn
+    /** See the signed-out variant: whether that preference can be saved. */
+    autoCheckInWritable?: boolean
     /**
      * Context lengths for the Models tab: the upstream-declared value per model
      * plus the local caps this plugin narrowed. Absent when the catalog is

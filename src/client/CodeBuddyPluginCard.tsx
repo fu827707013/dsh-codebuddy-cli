@@ -11,6 +11,7 @@ import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import {
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
   CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_CONTEXT_WINDOW_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
@@ -19,6 +20,7 @@ import {
   CODEBUDDY_STATUS_PATH,
 } from '../status-paths.ts'
 import type {
+  CodeBuddyAutoCheckIn,
   CodeBuddyCheckInOutcome,
   CodeBuddyDockSegment,
   CodeBuddyWebAccount,
@@ -472,6 +474,108 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
 type CardTab = 'accounts' | 'models' | 'stats' | 'entries'
 
 /**
+ * The daily auto-check-in setting.
+ *
+ * A plain preference read, so it renders signed out too: the schedule belongs
+ * to the host, and the host keeps running it whether or not the card is open.
+ * The toggle and the time are two separate writes — flipping the switch must
+ * not reset a time the operator picked, and editing the time must not turn the
+ * schedule on by itself.
+ */
+function AutoCheckInSetting({ value, writable, onSaved, t }: {
+  /** Host value; undefined means the document predates the setting. */
+  value: CodeBuddyAutoCheckIn | undefined
+  writable: boolean
+  onSaved: () => void
+  t: CodeBuddyPluginCardInjected['t']
+}): React.ReactNode {
+  const enabled = value?.enabled === true
+  const storedTime = value?.time ?? '09:00'
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const [saved, setSaved] = useState(false)
+  // A controlled time field cannot hold a partial value, so the draft is only
+  // used to stage a complete `HH:mm` before the write.
+  const [draft, setDraft] = useState<string | undefined>(undefined)
+  const time = draft ?? storedTime
+
+  const save = async (patch: { enabled?: boolean; time?: string }): Promise<void> => {
+    setBusy(true)
+    setError(undefined)
+    setSaved(false)
+    try {
+      const response = await fetch(CODEBUDDY_AUTO_CHECK_IN_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(patch),
+      })
+      if (!response.ok) {
+        const detail: unknown = await response.json().catch(() => undefined)
+        const message = typeof (detail as { error?: unknown } | undefined)?.error === 'string'
+          ? (detail as { error: string }).error
+          : `HTTP ${String(response.status)}`
+        throw new Error(message)
+      }
+      setDraft(undefined)
+      setSaved(true)
+      onSaved()
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('requestFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const disabled = !writable || busy
+
+  return (
+    <div className={css.autoCheckIn}>
+      <h3 style={quotaTitleStyle}>{t('autoCheckInHeading')}</h3>
+      <div className={css.autoCheckInRow}>
+        <label className={css.autoCheckInToggle}>
+          <input
+            type="checkbox"
+            className={css.autoCheckInCheckbox}
+            checked={enabled}
+            disabled={disabled}
+            onChange={event => { void save({ enabled: event.currentTarget.checked }) }}
+          />
+          <span>{t('autoCheckInLabel')}</span>
+        </label>
+        <label className={css.autoCheckInToggle}>
+          <span>{t('autoCheckInTimeLabel')}</span>
+          <input
+            type="time"
+            className={css.autoCheckInTime}
+            value={time}
+            disabled={disabled || !enabled}
+            onChange={event => {
+              const next = event.currentTarget.value
+              setSaved(false)
+              setError(undefined)
+              setDraft(next === storedTime ? undefined : next)
+              if (next === '' || !/^([01]\d|2[0-3]):[0-5]\d$/u.test(next) || next === storedTime) return
+              void save({ time: next })
+            }}
+            onBlur={() => {
+              // A time that never reached its final form snaps back to the stored
+              // value rather than leaving a half-typed draft on screen.
+              if (draft === undefined) return
+              if (!/^([01]\d|2[0-3]):[0-5]\d$/u.test(draft)) setDraft(undefined)
+            }}
+          />
+        </label>
+      </div>
+      <p className={css.autoCheckInHint}>{t('autoCheckInHint')}</p>
+      {saved ? <span className={css.autoCheckInSaved}>{t('autoCheckInSaved')}</span> : null}
+      {!writable ? <span className={css.autoCheckInHint}>{t('autoCheckInReadOnly')}</span> : null}
+      {error === undefined ? null : <p className={css.bodyError}>{t('autoCheckInFailed', { message: error })}</p>}
+    </div>
+  )
+}
+
+/**
  * The composer-line preference: whether the row shows on a foreign provider,
  * and which pieces it renders.
  *
@@ -805,23 +909,6 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
 
               {tab === 'models' ? (
                 <div role="tabpanel">
-                  {/*
-                    A plain configuration read, so it is offered regardless of
-                    sign-in state: the dock row is visible before anyone signs in
-                    too, and this is the only surface that can turn it off. It
-                    leads the panel because it is a display preference, not a
-                    model choice — the list below is long enough to bury it.
-                  */}
-                  <DockPreference
-                    value={status.status === 'error' ? undefined : status.showDockOnOtherProviders}
-                    segments={status.status === 'error' ? undefined : status.dockSegments}
-                    writable={status.status !== 'error'
-                      && status.showDockOnOtherProvidersWritable === true
-                      && status.dockSegmentsWritable === true}
-                    onSaved={() => { void refresh() }}
-                    t={t}
-                  />
-                  <h3 style={quotaTitleStyle}>{t('modelsHeading')}</h3>
                   {signedIn && status.selection !== undefined ? (
                     <ModelSelection
                       selection={status.selection}
@@ -845,6 +932,27 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
 
               {tab === 'entries' ? (
                 <div role="tabpanel">
+                  {/*
+                    Display and entry switches share one tab: neither of them
+                    chooses a model, so neither belongs under "Available models".
+                    The dock preference leads because it controls the row that is
+                    visible before anyone signs in.
+                  */}
+                  <DockPreference
+                    value={status.status === 'error' ? undefined : status.showDockOnOtherProviders}
+                    segments={status.status === 'error' ? undefined : status.dockSegments}
+                    writable={status.status !== 'error'
+                      && status.showDockOnOtherProvidersWritable === true
+                      && status.dockSegmentsWritable === true}
+                    onSaved={() => { void refresh() }}
+                    t={t}
+                  />
+                  <AutoCheckInSetting
+                    value={status.status === 'error' ? undefined : status.autoCheckIn}
+                    writable={status.status !== 'error' && status.autoCheckInWritable === true}
+                    onSaved={() => { void refresh() }}
+                    t={t}
+                  />
                   <CodeBuddyEntriesTab t={t} />
                 </div>
               ) : null}

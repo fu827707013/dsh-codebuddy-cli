@@ -927,6 +927,17 @@ interface Config {
   modelOverrides?: Record<string, {
     contextWindow?: number;
   }>;
+  /**
+   * Whether the host signs every stored account in once per day.
+   *
+   * Stored in the settings document rather than the card so the schedule
+   * survives a restart and stays editable outside the card. The scheduler runs
+   * only while DSH is up; a launch that misses the configured minute catches up
+   * on the next launch of the same day.
+   */
+  autoCheckIn?: boolean;
+  /** Local wall-clock `HH:mm` for that daily check-in. */
+  autoCheckInTime?: string;
 }
 /**
  * The plugin's configuration schema.

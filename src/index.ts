@@ -21,9 +21,10 @@ import { startOAuthLogin, pollOAuthLogin } from './oauth.ts'
 import { ensureClientIdentity } from './upstream.ts'
 import { installSettingsSectionCompat, resolveSettingsNamespaceCompat } from './settings-compat.ts'
 import { CODEBUDDY_DOCK_SEGMENTS } from './status-paths.ts'
-import type { CodeBuddyDockSegment } from './status-paths.ts'
+import type { CodeBuddyAutoCheckIn, CodeBuddyAutoCheckInPatch, CodeBuddyDockSegment } from './status-paths.ts'
 import type { CodeBuddyEntrySwitches } from './status-paths.ts'
 import { CodeBuddyContextWindowStore } from './context-window-store.ts'
+import { isAutoCheckInDue, localDateKey, runAutoCheckIn } from './auto-check-in.ts'
 
 export { CODEBUDDY_PROVIDER, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, createCodeBuddyAdapter, type CodeBuddyAdapter } from './adapter.ts'
 export {
@@ -199,6 +200,17 @@ export interface Config {  /** Explicit CodeBuddy CLI auth-file path, overriding
    * the local cap file instead; a config value wins over that file.
    */
   modelOverrides?: Record<string, { contextWindow?: number }>
+  /**
+   * Whether the host signs every stored account in once per day.
+   *
+   * Stored in the settings document rather than the card so the schedule
+   * survives a restart and stays editable outside the card. The scheduler runs
+   * only while DSH is up; a launch that misses the configured minute catches up
+   * on the next launch of the same day.
+   */
+  autoCheckIn?: boolean
+  /** Local wall-clock `HH:mm` for that daily check-in. */
+  autoCheckInTime?: string
 
 }
 
@@ -269,6 +281,14 @@ export const Config: z<Config> = z.object({
   }))
     .description('Per-model overrides merged over the live catalog (like dsh-llm-deepseek modelOverrides)')
     .default({})
+    .volatile(),
+  autoCheckIn: z.boolean()
+    .description('Check in every stored CodeBuddy account once per day while DSH is running')
+    .default(false)
+    .volatile(),
+  autoCheckInTime: z.string()
+    .description('Local HH:mm time of that daily auto check-in')
+    .default('09:00')
     .volatile(),
 }) as unknown as z<Config>
 
@@ -422,6 +442,31 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
 
   // Same-origin status route backing the Plugin-configuration card; the
   // webServer service is optional (a headless profile serves no browser).
+  const autoCheckIn = (): CodeBuddyAutoCheckIn => {
+    const stored = current()
+    return { enabled: stored.autoCheckIn === true, time: stored.autoCheckInTime ?? '09:00' }
+  }
+
+  /**
+   * Persist one optional field of the auto-check-in preference.
+   *
+   * Writing only the fields the caller sent keeps a toggle from resetting the
+   * time and a time edit from turning the schedule on. An invalid time is
+   * refused here as well as at the route, because the settings document can be
+   * edited outside the card.
+   */
+  const setAutoCheckIn = async (patch: CodeBuddyAutoCheckInPatch): Promise<boolean> => {
+    const settings = ctx.get('settings')
+    if (settings === undefined) return false
+    if (patch.time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/u.test(patch.time)) return false
+    const update: Record<string, unknown> = {}
+    if (patch.enabled !== undefined) update['autoCheckIn'] = patch.enabled
+    if (patch.time !== undefined) update['autoCheckInTime'] = patch.time
+    if (Object.keys(update).length === 0) return false
+    await settings.update(settingsCompatNamespace(ctx), update)
+    return true
+  }
+
   ctx.inject(['webServer'], webCtx => registerCodeBuddyStatusRoute(webCtx, {
     store,
     client,
@@ -444,6 +489,8 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
     },
     entrySwitches,
     setEntrySwitches,
+    autoCheckIn,
+    setAutoCheckIn,
     settingsWritable: () => ctx.get('settings') !== undefined,
     checkIn: credential => client.checkIn(credential),
     refreshToken: credential => client.refreshToken(credential),
@@ -472,6 +519,41 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
     void shim.close()
     void clearHostHeartbeat()
   })
+
+  /**
+   * One-minute scheduler tick for the daily auto check-in.
+   *
+   * A minute is fine-grained enough for a wall-clock preference and cheap
+   * enough to leave running: the tick is a config read that returns immediately
+   * unless the day guard says "not yet". The day guard lives in memory, so a
+   * launch after the configured time catches up, while a failing upstream is
+   * not retried every minute all day.
+   */
+  let lastAutoCheckInDate: string | undefined
+  let autoCheckInBusy = false
+  const runScheduledCheckIn = async (): Promise<void> => {
+    if (stopped || autoCheckInBusy) return
+    const preference = autoCheckIn()
+    if (!isAutoCheckInDue(preference, new Date(), lastAutoCheckInDate)) return
+    lastAutoCheckInDate = localDateKey()
+    autoCheckInBusy = true
+    try {
+      const run = await runAutoCheckIn({ accountStore, checkIn: credential => client.checkIn(credential) })
+      if (run.attempted > 0) {
+        ctx.logger.info(
+          'dsh-codebuddy-cli: scheduled check-in:'
+          + ` ${run.ok} new, ${run.already} already, ${run.failed} failed, ${run.skipped} skipped`,
+        )
+      }
+    } catch (error: unknown) {
+      ctx.logger.warn('dsh-codebuddy-cli: scheduled check-in failed', error)
+    } finally {
+      autoCheckInBusy = false
+    }
+  }
+  const autoCheckInTimer = setInterval(() => { void runScheduledCheckIn() }, 60_000)
+  ctx.effect(() => () => { clearInterval(autoCheckInTimer) })
+  void runScheduledCheckIn()
 
   void shim.ready
     .then(() => {

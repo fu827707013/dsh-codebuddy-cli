@@ -34,9 +34,12 @@ import {
   CODEBUDDY_IMPORT_ACCOUNT_PATH,
   CODEBUDDY_ENTRY_SWITCHES_PATH,
   CODEBUDDY_CONTEXT_WINDOW_PATH,
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
   DEFAULT_ENTRY_SWITCHES,
 } from './status-paths.ts'
 import type {
+  CodeBuddyAutoCheckIn,
+  CodeBuddyAutoCheckInPatch,
   CodeBuddyCheckInOutcome,
   CodeBuddyCheckInRequest,
   CodeBuddyWebAccount,
@@ -70,6 +73,7 @@ export {
   CODEBUDDY_IMPORT_ACCOUNT_PATH,
   CODEBUDDY_ENTRY_SWITCHES_PATH,
   CODEBUDDY_CONTEXT_WINDOW_PATH,
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
 } from './status-paths.ts'
 export type {
   CodeBuddyWebStatus,
@@ -140,6 +144,10 @@ export interface CodeBuddyStatusRouteOptions {
   entrySwitches?: () => CodeBuddyEntrySwitches
   /** Persist entry switches; false when no settings provider is attached. */
   setEntrySwitches?: (value: Partial<CodeBuddyEntrySwitches>) => Promise<boolean>
+  /** Read the daily auto-check-in preference (absent means "off, 09:00"). */
+  autoCheckIn?: () => CodeBuddyAutoCheckIn
+  /** Persist an auto-check-in patch; false when no settings provider is attached. */
+  setAutoCheckIn?: (patch: CodeBuddyAutoCheckInPatch) => Promise<boolean>
   /** Whether a settings provider is attached and could accept a write. */
   settingsWritable?: () => boolean
   /**
@@ -429,6 +437,7 @@ export async function withAccounts(
     // omits them and the client falls back to the same defaults the schema uses.
     if (preference === undefined && segments === undefined) return document
     const writable = deps.settingsWritable?.() ?? false
+    const autoCheckIn = deps.autoCheckIn?.()
     return {
       ...document,
       ...preference === undefined ? {} : { showDockOnOtherProviders: preference },
@@ -436,6 +445,8 @@ export async function withAccounts(
         deps.setShowDockOnOtherProviders !== undefined && writable,
       ...segments === undefined ? {} : { dockSegments: [...segments] },
       dockSegmentsWritable: deps.setDockSegments !== undefined && writable,
+      ...autoCheckIn === undefined ? {} : { autoCheckIn },
+      autoCheckInWritable: deps.setAutoCheckIn !== undefined && writable,
     }
   }
   status = withDockPreference(status)
@@ -919,6 +930,11 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       path: CODEBUDDY_CONTEXT_WINDOW_PATH,
       handler: codeBuddyContextWindowHandler(deps),
     })
+    const disposeAutoCheckIn = ctx.webServer.register({
+      kind: 'exact',
+      path: CODEBUDDY_AUTO_CHECK_IN_PATH,
+      handler: codeBuddyAutoCheckInHandler(deps),
+    })
     const disposeCheckIn = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_CHECKIN_PATH,
@@ -960,6 +976,7 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       disposeDockPreference()
       disposeEntrySwitches()
       disposeContextWindow()
+      disposeAutoCheckIn()
       disposeCheckIn()
       disposeLoginStart()
       disposeLoginPoll()
@@ -1051,6 +1068,85 @@ function codeBuddyEntrySwitchesHandler(
     json(res, 200, { ...DEFAULT_ENTRY_SWITCHES, ...read(), settingsWritable: true })
   }
 }
+
+/**
+ * Local `HH:mm` wall-clock time, 00:00 through 23:59. The scheduler compares
+ * against the host's own clock, so no timezone is stored or accepted.
+ */
+const AUTO_CHECK_IN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** The 400 answer for a malformed auto-check-in body. */
+const EXPECTED_AUTO_CHECK_IN =
+  'expected {"enabled"?: boolean, "time"?: "HH:mm"}'
+
+/**
+ * The daily auto-check-in preference route.
+ *
+ * Reads and writes the preference the host scheduler uses; the card's settings
+ * tab sends one optional field at a time so a time edit never toggles the
+ * switch, and a toggle never resets the time. The stored value lives in the
+ * plugin's settings section, so it survives a restart and stays editable
+ * outside the card.
+ */
+function codeBuddyAutoCheckInHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const read = deps.autoCheckIn
+    const write = deps.setAutoCheckIn
+    if (read === undefined || write === undefined) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const record = body as Record<string, unknown>
+    const patch: CodeBuddyAutoCheckInPatch = {}
+    let touched = 0
+    if (record['enabled'] !== undefined) {
+      if (typeof record['enabled'] !== 'boolean') {
+        json(res, 400, { error: 'enabled must be a boolean' })
+        return
+      }
+      patch.enabled = record['enabled']
+      touched += 1
+    }
+    if (record['time'] !== undefined) {
+      const time = record['time']
+      if (typeof time !== 'string' || !AUTO_CHECK_IN_TIME.test(time)) {
+        json(res, 400, { error: 'time must be "HH:mm" between 00:00 and 23:59' })
+        return
+      }
+      patch.time = time
+      touched += 1
+    }
+    if (touched === 0) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const ok = await write(patch)
+    if (!ok) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    json(res, 200, { ...read(), settingsWritable: true })
+  }
+}
+
 
 /**
  * Check loopback Host + Origin + JSON content type for a mutating POST.
