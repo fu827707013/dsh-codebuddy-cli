@@ -532,6 +532,11 @@ export type CodeBuddyWebStatus =
     /** See the signed-out variant: whether that preference can be saved. */
     autoCheckInWritable?: boolean
     /**
+     * Set when the upstream model catalog has never loaded. The card hides the
+     * model section instead of showing the built-in fallback roster.
+     */
+    modelsUnavailable?: boolean
+    /**
      * Context lengths for the Models tab: the upstream-declared value per model
      * plus the local caps this plugin narrowed. Absent when the catalog is
      * empty or the Host predates the field.

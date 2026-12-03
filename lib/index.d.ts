@@ -589,8 +589,17 @@ declare const FALLBACK_CODEBUDDY_MODELS: readonly CodeBuddyModelInfo[];
 /** Mutable catalog shared by the shim's `/v1/models` and the adapter. */
 declare class CodeBuddyCatalog {
   private models;
+  private loadedFromUpstream;
   /** Current entries; the fallback list until the upstream answer lands. */
   current(): readonly CodeBuddyModelInfo[];
+  /**
+   * Whether the current list came from upstream at least once.
+   *
+   * The status document uses this to hide the model roster until a real answer
+   * arrives: the built-in list is a dispatch fallback, not a claim about what
+   * the account can currently use.
+   */
+  get loaded(): boolean;
   /** Replace the list; callers invalidate their adapter snapshot after this. */
   set(models: readonly CodeBuddyModelInfo[]): void;
 }

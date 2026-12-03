@@ -323,6 +323,42 @@
   outline-offset: 1px;
 }
 
+/* Settings is a stack of one-topic sections separated by a hairline instead of
+   an unscrolled field soup: each block owns its title, its controls, and its
+   own save/error line, so the focus is readable at a glance. */
+.settingsStack {
+  display: flex;
+  flex-direction: column;
+}
+
+.settingsSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0 18px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.settingsSection:first-child {
+  padding-top: 4px;
+  border-top: 0;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.sectionCaption {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .quotaList {
   margin: 12px 0 0;
   display: flex;
@@ -443,14 +479,31 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-/* The save row reuses the refresh capsule's vocabulary; the primary action is
-   filled so a pending selection reads as an unsaved change. */
+/* The batch actions float at the bottom-right of the scrollable panel: the
+   model grid is long enough that a plain trailing row sat below the fold. The
+   row is sticky, not fixed, so it hugs the panel's own scrollport. */
 .choiceActions {
-  margin: 12px 0 0;
+  position: sticky;
+  bottom: 6px;
+  z-index: 5;
+  margin: 10px 0 0;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.choiceActions > * {
+  pointer-events: auto;
+}
+
+.choiceSaved {
+  margin-right: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .badge {
@@ -1164,13 +1217,6 @@
 
 /* ---- Entries tab ---- */
 
-.entries {
-  padding: 0 20px 24px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .entriesLoading {
   padding: 16px 20px;
   font-size: 13px;
@@ -1252,14 +1298,6 @@
   color: var(--dsw-alias-state-success-primary, #2e7d32);
 }
 
-.entriesNote {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--dsw-alias-label-secondary, #666);
-  padding-top: 4px;
-  border-top: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.08));
-}
 
 .entriesLocked {
   margin-left: 6px;

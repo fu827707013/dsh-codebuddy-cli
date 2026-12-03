@@ -1,7 +1,6 @@
 /** CodeBuddy status card: the body shared by the Plugins page and the Settings tab. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
 // The icon exports are `…OutlineRegular` (1px stroke) / `…OutlineMedium` (1.3px
 // stroke); the retired `…Outline14` size-suffixed name yields `undefined`, which
 // React rejects as an invalid element type (error #130) and the whole card
@@ -67,7 +66,6 @@ function cx(...names: Array<string | undefined>): string {
   return names.filter(name => name !== undefined && name !== '').join(' ')
 }
 
-const quotaTitleStyle: CSSProperties = { margin: '0 0 8px', fontSize: 13, lineHeight: 1.5, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }
 
 /** Localize an upstream promotional badge label, with an unknown-badge fallback. */
 function modelBadgeLabel(badge: string, t: CodeBuddyPluginCardInjected['t']): string {
@@ -398,7 +396,7 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
 
   const disabled = !selection.writable || saving
   return (
-    <div className={css.quotaList}>
+    <div className={css.settingsSection}>
       {selection.staleModels === undefined || selection.staleModels.length === 0 ? null : (
         <p className={cx(css.bodyText, css.staleNote)} style={{ margin: 0 }}>
           {t('optionalModelsStale', { count: selection.staleModels.length, ids: selection.staleModels.join(', ') })}
@@ -442,9 +440,10 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
         ))}
       </div>
       <div className={css.choiceActions}>
+        {saved ? <span className={css.choiceSaved}>{t('optionalModelsSaved')}</span> : null}
         <button
           type="button"
-          className={css.refresh}
+          className={css.fabAction}
           disabled={disabled || draft.length === all}
           onClick={() => {
             commit(selection.choices.map(choice => choice.id))
@@ -454,7 +453,7 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
         </button>
         <button
           type="button"
-          className={css.refresh}
+          className={css.fabAction}
           disabled={disabled || draft.length === 0}
           onClick={() => {
             commit([])
@@ -462,7 +461,6 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
         >
           {t('optionalModelsClear')}
         </button>
-        {saved ? <span className={css.bodyText} style={{ margin: 0 }}>{t('optionalModelsSaved')}</span> : null}
       </div>
       {!selection.writable ? <p className={css.bodyText}>{t('optionalModelsReadOnly')}</p> : null}
       {error === undefined ? null : <p className={css.bodyError}>{t('optionalModelsSaveFailed', { message: error })}</p>}
@@ -530,8 +528,8 @@ function AutoCheckInSetting({ value, writable, onSaved, t }: {
   const disabled = !writable || busy
 
   return (
-    <div className={css.autoCheckIn}>
-      <h3 style={quotaTitleStyle}>{t('autoCheckInHeading')}</h3>
+    <div className={css.settingsSection}>
+      <h3 className={css.sectionTitle}>{t('autoCheckInHeading')}</h3>
       <div className={css.autoCheckInRow}>
         <label className={css.autoCheckInToggle}>
           <input
@@ -707,8 +705,8 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
   }
 
   return (
-    <div className={css.quotaList} style={{ marginBottom: 16 }}>
-      <h3 style={quotaTitleStyle}>{t('dockPreferenceHeading')}</h3>
+    <div className={css.settingsSection}>
+      <h3 className={css.sectionTitle}>{t('dockPreferenceHeading')}</h3>
       <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: writable ? 'pointer' : 'default' }}>
         <input
           type="checkbox"
@@ -908,7 +906,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
               ) : null}
 
               {tab === 'models' ? (
-                <div role="tabpanel">
+                <div role="tabpanel" className={css.settingsStack}>
                   {signedIn && status.selection !== undefined ? (
                     <ModelSelection
                       selection={status.selection}
@@ -916,6 +914,9 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                       onSaved={() => { void refresh() }}
                       t={t}
                     />
+                  ) : null}
+                  {signedIn && status.selection === undefined ? (
+                    <p className={css.sectionCaption}>{t('optionalModelsUnavailable')}</p>
                   ) : null}
                 </div>
               ) : null}
@@ -931,7 +932,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
               ) : null}
 
               {tab === 'entries' ? (
-                <div role="tabpanel">
+                <div role="tabpanel" className={css.settingsStack}>
                   {/*
                     Display and entry switches share one tab: neither of them
                     chooses a model, so neither belongs under "Available models".

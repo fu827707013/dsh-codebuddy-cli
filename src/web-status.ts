@@ -96,6 +96,17 @@ export interface CodeBuddyStatusRouteOptions {
   fetchUsage?: (credential: import('./auth.ts').CodeBuddyCredential) => Promise<import('./upstream.ts').CodeBuddyUsageStats>
   /** Resolve the current model catalog for free/badge display. */
   models: () => readonly CodeBuddyModelInfo[]
+  /**
+   * Whether the catalog currently in `models()` came from upstream.
+   *
+   * False means only the built-in fallback exists: the card hides the whole
+   * model section rather than offering a roster that may already be retired.
+   * Absent means "assume loaded" so a host that predates the field keeps its
+   * previous behavior.
+   */
+  modelsLoaded?: () => boolean
+  /** Re-fetch the catalog; used by a status read when it is still unloaded. */
+  refreshModels?: () => Promise<void>
   /** Read the stored enabled-model allowlist; undefined means no restriction. */
   enabledModels?: () => readonly string[] | undefined
   /**
@@ -331,24 +342,40 @@ function selectionOf(
  * failing the whole document, memoized briefly so the card and the composer
  * dock's polling share one upstream call per TTL window.
  */
+type SignedInStatus = Extract<CodeBuddyWebStatus, { status: 'signed-in' }>
+
 export async function codeBuddyWebStatus(
   deps: CodeBuddyStatusRouteOptions,
   creditsCache?: { entry?: CreditsCacheEntry },
 ): Promise<CodeBuddyWebStatus> {
   const authStatus = await deps.store.status()
   if (authStatus.state !== 'signed-in') return { status: 'signed-out' }
-  const status: CodeBuddyWebStatus = {
+  const status: SignedInStatus = {
     status: 'signed-in',
     ...authStatus.nickname === undefined ? {} : { nickname: authStatus.nickname },
     ...authStatus.domain === undefined || authStatus.domain === '' ? {} : { domain: authStatus.domain },
     ...authStatus.source === undefined ? {} : { source: authStatus.source },
     ...authStatus.expiresAtMs === undefined ? {} : { expiresAt: authStatus.expiresAtMs },
   }
-  // Model billing facts ride the signed-in document so the card can show which
-  // models are free or on a promo, without touching the Models picker. The
-  // rate is normalized here (not in the card) so both halves agree on one
-  // display form; the card additionally localizes it.
-  const models = deps.models()
+  // The model catalog comes from upstream. If that fetch has never succeeded,
+  // the built-in roster must not be shown as if it were current — that is the
+  // complaint in issue #18 — so the document carries `modelsUnavailable` and
+  // the card renders a short notice instead of a stale checkbox list. A status
+  // read doubles as the retry point: success here fills the picker without a
+  // restart.
+  if (deps.modelsLoaded?.() === false) {
+    try {
+      await deps.refreshModels?.()
+    } catch {
+      // The document reports the state; a retry that fails again changes nothing.
+    }
+  }
+  const modelsAvailable = deps.modelsLoaded?.() !== false
+  const models = modelsAvailable ? deps.models() : []
+  if (!modelsAvailable) {
+    const unavailable: CodeBuddyWebStatus = { ...status, modelsUnavailable: true }
+    return withCredits(deps, creditsCache, unavailable)
+  }
   const modelsField: readonly CodeBuddyWebModelBadge[] = models
     .filter(model => model.billing?.free === true || (model.billing?.badges?.length ?? 0) > 0)
     .map(model => {
@@ -361,19 +388,19 @@ export async function codeBuddyWebStatus(
         ...rate === undefined ? {} : { credits: rate },
       }
     })
-  const statusWithModels: CodeBuddyWebStatus = modelsField.length > 0
+  const statusWithModels: SignedInStatus = modelsField.length > 0
     ? { ...status, models: modelsField }
     : status
   // The dock's catalog map rides the signed-in document too; an empty catalog
   // omits it rather than shipping two empty objects.
   const catalog = rateMapOf(models)
-  const statusWithRates: CodeBuddyWebStatus = catalog === undefined
+  const statusWithRates: SignedInStatus = catalog === undefined
     ? statusWithModels
     : { ...statusWithModels, catalog }
   // The checkbox list rides the same document, so opening the card needs one
   // round trip for account, credit, and the model selection together.
   const selection = selectionOf(models, deps.enabledModels?.(), deps.settingsWritable?.() ?? false)
-  const statusWithCatalog: CodeBuddyWebStatus = selection === undefined
+  const statusWithCatalog: SignedInStatus = selection === undefined
     ? statusWithRates
     : { ...statusWithRates, selection }
   // Context lengths ride the same document: the card renders the upstream length
@@ -381,24 +408,39 @@ export async function codeBuddyWebStatus(
   // above the upstream length is not in effect (see `downwardContextWindow`),
   // so it is left out of `limits` rather than reported as applied.
   const contextWindows = contextWindowsOf(models, deps.contextWindows?.(), deps.contextWindowOverrides?.())
-  const statusWithContexts: CodeBuddyWebStatus = contextWindows === undefined
+  const statusWithContexts: SignedInStatus = contextWindows === undefined
     ? statusWithCatalog
     : { ...statusWithCatalog, contextWindows }
+  return withCredits(deps, creditsCache, statusWithContexts)
+}
+
+/**
+ * Attach the live credit answer to a signed-in document.
+ *
+ * Kept separate from the models assembly so the "catalog never loaded" early
+ * return still shows the balance: credits come from a different upstream call
+ * and do not depend on the model roster.
+ */
+async function withCredits(
+  deps: CodeBuddyStatusRouteOptions,
+  creditsCache: { entry?: CreditsCacheEntry } | undefined,
+  document: SignedInStatus,
+): Promise<CodeBuddyWebStatus> {
   try {
     const credential = await deps.store.current()
     if (credential !== undefined) {
       const cached = creditsCache?.entry
       if (cached !== undefined && Date.now() - cached.at < CREDITS_CACHE_TTL_MS) {
-        return { ...statusWithContexts, credits: cached.credits }
+        return { ...document, credits: cached.credits }
       }
       const credits = await deps.client.fetchCredits(credential)
       if (creditsCache !== undefined) creditsCache.entry = { at: Date.now(), credits }
-      return { ...statusWithContexts, credits }
+      return { ...document, credits }
     }
   } catch (error: unknown) {
-    return { ...statusWithContexts, creditsError: safeMessage(error) }
+    return { ...document, creditsError: safeMessage(error) }
   }
-  return statusWithContexts
+  return document
 }
 
 /** Convert an AccountSummary to the web-facing shape. */

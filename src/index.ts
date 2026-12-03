@@ -467,10 +467,45 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
     return true
   }
 
+  /**
+   * Fetch the upstream model roster once, coalescing concurrent callers.
+   *
+   * The response replaces the catalog, flips `catalog.loaded`, and refreshes the
+   * adapter snapshot. A failure leaves the catalog unloaded: the card then hides
+   * the model section instead of offering the built-in fallback roster, and the
+   * next status read retries here.
+   */
+  let refreshingModels: Promise<void> | undefined
+  const refreshModelsNow = (): Promise<void> => {
+    if (refreshingModels !== undefined) return refreshingModels
+    refreshingModels = (async () => {
+      try {
+        const credential = await store.current()
+        if (credential === undefined) return
+        const models = await client.fetchModels(credential)
+        catalog.set([...models])
+        refreshProvider?.()
+      } catch (error: unknown) {
+        ctx.logger.warn(
+          'dsh-codebuddy-cli: model catalog unavailable; the model section stays hidden until a later refresh succeeds',
+          error,
+        )
+      } finally {
+        refreshingModels = undefined
+      }
+    })()
+    return refreshingModels
+  }
+
   ctx.inject(['webServer'], webCtx => registerCodeBuddyStatusRoute(webCtx, {
     store,
     client,
     models: () => catalog.current(),
+    // The card hides the roster until an upstream answer replaces the built-in
+    // list; the status read also retries that fetch, so a transient failure
+    // recovers without a restart (issue #18).
+    modelsLoaded: () => catalog.loaded,
+    refreshModels: refreshModelsNow,
     enabledModels,
     setEnabledModels,
     showDockOnOtherProviders,
@@ -559,7 +594,6 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
     .then(() => {
       if (stopped) return
 
-      let invalidate: (() => void) | undefined
       try {
         // Constructed only once the listener holds a port: the provider's
         // models read the shim origin at construction time.
@@ -572,7 +606,6 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
           modelOverrides: modelContextOverrides,
           resolveAttachments: () => ctx.get('attachments'),
         })
-        invalidate = codebuddy.invalidate
         refreshProvider = codebuddy.invalidate
 
         let releaseAdapter: (() => void) | undefined
@@ -620,19 +653,8 @@ const modelContextOverrides = (): Readonly<Record<string, number>> | undefined =
       }
 
       void (async () => {
-        try {
-          const credential = await store.current()
-          if (credential === undefined || stopped) return
-          const models = await client.fetchModels(credential)
-          if (stopped) return
-          catalog.set([...models])
-          invalidate?.()
-        } catch (error: unknown) {
-          ctx.logger.warn(
-            'dsh-codebuddy-cli: dynamic model catalog unavailable; serving the static fallback list',
-            error,
-          )
-        }
+        if (stopped) return
+        await refreshModelsNow()
       })()
     })
     .catch((error: unknown) => {
