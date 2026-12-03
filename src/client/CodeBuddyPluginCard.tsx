@@ -594,9 +594,7 @@ function AutoCheckInSetting({ value, writable, onSaved, t }: {
  * order), and the block re-seeds from the answer instead of trusting the
  * optimistic flip.
  */
-function DockPreference({ value, segments, writable, onSaved, t }: {
-  /** Host value; undefined means the document predates the switch. */
-  value: boolean | undefined
+function DockPreference({ segments, writable, onSaved, t }: {
   /** Host segments; undefined means the document predates the option. */
   segments: readonly CodeBuddyDockSegment[] | undefined
   writable: boolean
@@ -604,12 +602,10 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
   onSaved?: () => void
   t: CodeBuddyPluginCardInjected['t']
 }): React.ReactNode {
-  // An untouched install keeps the row and the schema default segments.
-  const hostVisible = value ?? true
+  // Segment selection is the only state: no segment means no line, so there is
+  // no separate visibility switch to keep in sync.
   const hostSegments = segments === undefined ? DEFAULT_DOCK_SEGMENTS : segments
-  const [checked, setChecked] = useState(hostVisible)
   const [chosen, setChosen] = useState<readonly CodeBuddyDockSegment[]>(hostSegments)
-  const [seededVisible, setSeededVisible] = useState(hostVisible)
   const [seededSegments, setSeededSegments] = useState(hostSegments.join(','))
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
@@ -617,10 +613,6 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
 
   // Re-seed when the host document changes under us (another tab, a refresh).
   const segmentsKey = hostSegments.join(',')
-  if (seededVisible !== hostVisible && !saving) {
-    setSeededVisible(hostVisible)
-    setChecked(hostVisible)
-  }
   if (seededSegments !== segmentsKey && !saving) {
     setSeededSegments(segmentsKey)
     setChosen(hostSegments)
@@ -642,11 +634,6 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
     }
     // Re-seed from the answer rather than trusting the optimistic flip.
     const answer: unknown = await response.json().catch(() => undefined)
-    const landedVisible = (answer as { showDockOnOtherProviders?: unknown } | undefined)?.showDockOnOtherProviders
-    if (typeof landedVisible === 'boolean') {
-      setChecked(landedVisible)
-      setSeededVisible(landedVisible)
-    }
     const landedSegments = (answer as { dockSegments?: unknown } | undefined)?.dockSegments
     if (Array.isArray(landedSegments)) {
       const known = landedSegments.filter(
@@ -658,23 +645,6 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
     }
   }
 
-  const saveVisibility = async (next: boolean): Promise<void> => {
-    const previous = checked
-    setChecked(next)
-    setSaving(true)
-    setSaved(false)
-    setError(undefined)
-    try {
-      await post({ showDockOnOtherProviders: next })
-      setSaved(true)
-      onSaved?.()
-    } catch (cause: unknown) {
-      setChecked(previous)
-      setError(cause instanceof Error ? cause.message : t('requestFailed'))
-    } finally {
-      setSaving(false)
-    }
-  }
 
   const toggleSegment = async (segment: CodeBuddyDockSegment, on: boolean): Promise<void> => {
     const previous = chosen
@@ -708,20 +678,6 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
   return (
     <div className={css.settingsSection}>
       <h3 className={css.sectionTitle}>{t('dockPreferenceHeading')}</h3>
-      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: writable ? 'pointer' : 'default' }}>
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={!writable || saving}
-          onChange={(event) => { void saveVisibility(event.target.checked) }}
-          style={{ marginTop: 2 }}
-        />
-        <span>
-          {t('dockPreferenceLabel')}
-          {saving ? <span className={css.bodyText}> {t('dockPreferenceSaving')}</span> : null}
-          {saved && !saving ? <span className={css.bodyText}> {t('dockPreferenceSaved')}</span> : null}
-        </span>
-      </label>
       <div className={css.dockSegmentGrid}>
         {CODEBUDDY_DOCK_SEGMENTS.map(segment => (
           <label
@@ -739,6 +695,8 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
           </label>
         ))}
       </div>
+      {saving ? <p className={css.bodyText}>{t('dockPreferenceSaving')}</p> : null}
+      {saved && !saving ? <p className={css.bodyText}>{t('dockPreferenceSaved')}</p> : null}
       {writable ? null : <p className={css.bodyText}>{t('dockPreferenceReadOnly')}</p>}
       {error === undefined ? null : <p className={css.bodyError}>{t('dockPreferenceSaveFailed', { message: error })}</p>}
     </div>
@@ -942,7 +900,6 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                     visible before anyone signs in.
                   */}
                   <DockPreference
-                    value={status.status === 'error' ? undefined : status.showDockOnOtherProviders}
                     segments={status.status === 'error' ? undefined : status.dockSegments}
                     writable={status.status !== 'error'
                       && status.showDockOnOtherProvidersWritable === true

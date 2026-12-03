@@ -472,9 +472,13 @@ function CreditDockBody({ selection, codeBuddy, useSession, t }: {
   // behaviour change), so it is read from the settings document; the default is
   // to keep the row, which is what an untouched install has always done. Every
   // hook above has already run, so returning here keeps the hook order stable.
+  // An empty selection means the operator wants no line at all, whichever
+  // provider is active; the old "always show on other providers" switch is gone.
+  const configured = dockSegments ?? DEFAULT_DOCK_SEGMENTS
+  if (configured.length === 0) return null
   if (!codeBuddy && !showOnOtherProviders) return null
 
-  const line = buildDockLine(selection, load, dockSegments ?? DEFAULT_DOCK_SEGMENTS)
+  const line = buildDockLine(selection, load, configured)
   const status = load.phase === 'ok' && load.value.status === 'signed-in' ? load.value : undefined
   const credits = line.credits
   // The panel only carries CodeBuddy billing detail, so it stays unreachable
