@@ -365,7 +365,6 @@ function CreditDockBody({ selection, codeBuddy, useSession, t }: {
   // the host and re-renders this dock on the next snapshot.
   // Defaults to visible: an untouched install keeps showing the row, and a
   // failed read must never make it disappear.
-  const [showOnOtherProviders, setShowOnOtherProviders] = useState(true)
   // Same mount-time read, same failure policy: an unreadable document keeps the
   // schema default (credit + provider) rather than blanking the row.
   const [dockSegments, setDockSegments] = useState<readonly CodeBuddyDockSegmentName[]>(DEFAULT_DOCK_SEGMENTS)
@@ -379,8 +378,6 @@ function CreditDockBody({ selection, codeBuddy, useSession, t }: {
         })
         if (!response.ok) return
         const value: unknown = await response.json()
-        const flag = (value as { showDockOnOtherProviders?: unknown } | null)?.showDockOnOtherProviders
-        if (live && typeof flag === 'boolean') setShowOnOtherProviders(flag)
         const segments = (value as { dockSegments?: unknown } | null)?.dockSegments
         if (live && Array.isArray(segments)) {
           const known = segments.filter(
@@ -476,7 +473,6 @@ function CreditDockBody({ selection, codeBuddy, useSession, t }: {
   // provider is active; the old "always show on other providers" switch is gone.
   const configured = dockSegments ?? DEFAULT_DOCK_SEGMENTS
   if (configured.length === 0) return null
-  if (!codeBuddy && !showOnOtherProviders) return null
 
   const line = buildDockLine(selection, load, configured)
   const status = load.phase === 'ok' && load.value.status === 'signed-in' ? load.value : undefined
