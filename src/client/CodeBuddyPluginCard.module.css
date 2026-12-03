@@ -134,40 +134,45 @@
 .panels {
   margin-top: 10px;
   max-height: min(62vh, 560px);
-}
-
-/* Overlay scrolling: the native bar is hidden and a thin thumb floats over
-   the content, so appearing/disappearing on a tab change never reflows the
-   right-aligned controls in the header. */
-.scrollHost {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-
-.scrollBody {
-  flex: 1 1 auto;
-  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
 
-.scrollBody::-webkit-scrollbar {
+.panels::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/* Overlay rail: the native bar is hidden and a thin thumb floats over the
+   content, so coming and going on a tab change never reflows the
+   right-aligned controls in the header. */
+.scrollRail {
+  position: relative;
+  scrollbar-width: none;
+}
+
+.scrollRail::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+/* Zero-height sticky marker: keeps the thumb coordinates anchored to the
+   scrollport instead of the scrolling content box. */
+.scrollThumbWrap {
+  position: sticky;
+  top: 0;
+  height: 0;
+  z-index: 6;
+  pointer-events: none;
 }
 
 .scrollOverlay {
   position: absolute;
   top: 2px;
   right: 2px;
-  bottom: 2px;
   width: 8px;
-  pointer-events: none;
-  z-index: 6;
 }
 
 .scrollThumb {
@@ -178,14 +183,12 @@
   background: var(--dsw-alias-label-dimmed);
   opacity: 0.5;
 }
-
-/* The full-page panel scrolls itself (.panel), so the card body must not add a
-   second rail there — the reader would face two scrollbars. The head still
-   pins exactly, because .panel is a real scroll container. */
-/* Inside the full-page settings shell the outer scroll viewport owns the
-   view, so the card must not open a second one. */
+/* Inside the full-page settings shell the outer `.panel` owns both the
+   scrolling and the sticky behaviour, so the card must not become a second
+   scrollport (that would also stop the floating model actions from sticking). */
 .panel .panels {
   max-height: none;
+  overflow: visible;
 }
 
 /* —— Floating "check in all" action (accounts tab) ——
@@ -1200,18 +1203,18 @@
  * reads as the same surface, only wider.
  */
 .panel {
+  position: relative;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
   padding: 16px 24px 32px;
   box-sizing: border-box;
 }
 
-/* The single scroll viewport of the panel: the masthead stays put above it. */
-.panelScroll {
-  flex: 1 1 auto;
-  min-height: 0;
+.panel::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .panelMasthead {

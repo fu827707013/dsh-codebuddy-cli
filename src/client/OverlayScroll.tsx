@@ -2,57 +2,60 @@ import { useEffect, useRef, useState } from 'react'
 import css from './CodeBuddyPluginCard.module.css'
 
 /**
- * A scroll viewport whose scrollbar floats above the content.
+ * A scroll container whose scrollbar floats above the content.
  *
- * The host settings shell draws its own scroll container, and a native
- * scrollbar there consumes layout width: it appears only on tall tabs, so the
- * right-aligned header controls shift sideways when the tab changes. This
- * component hides the native bar and paints a thin thumb over the content,
- * which is both narrower and stable across tabs.
+ * The host settings shell and the card both scroll in place: a native bar
+ * there reserves layout width, appears only on tall tabs, and shifts the
+ * right-aligned header controls when it comes and goes. This component keeps
+ * that container as the scroller (so wheel scrolling, sticky children and
+ * `max-height` bounds keep working) but hides the native bar and paints a
+ * thin thumb over the content instead.
  *
- * The wrapper owns the bounds (`max-height`/`flex` from the caller's class);
- * the inner body scrolls and reports a proportional thumb position via a
- * passive scroll listener plus a ResizeObserver for content changes.
+ * The thumb is rendered inside a zero-height `position: sticky` marker at the
+ * top of the scroller, which keeps its coordinates anchored to the scrollport
+ * rather than the (scrolling) content box.
  */
 export function OverlayScroll({ className, children }: {
   className?: string | undefined
   children: React.ReactNode
 }): React.ReactNode {
-  const bodyRef = useRef<HTMLDivElement>(null)
-  const [thumb, setThumb] = useState<{ top: number, height: number } | undefined>(undefined)
+  const hostRef = useRef<HTMLDivElement>(null)
+  const [thumb, setThumb] = useState<{ top: number, height: number, track: number } | undefined>(undefined)
 
   useEffect(() => {
-    const body = bodyRef.current
-    if (body === null) return
+    const host = hostRef.current
+    if (host === null) return
     const update = (): void => {
-      const track = body.clientHeight
-      const content = body.scrollHeight
+      const track = host.clientHeight
+      const content = host.scrollHeight
       if (track <= 0 || content <= track + 1) {
         setThumb(undefined)
         return
       }
       const height = Math.max(20, Math.round(track * track / content))
-      const top = Math.round((track - height) * body.scrollTop / (content - track))
-      setThumb({ top, height })
+      const top = Math.round((track - height) * host.scrollTop / (content - track))
+      setThumb({ top, height, track })
     }
     update()
-    body.addEventListener('scroll', update, { passive: true })
+    host.addEventListener('scroll', update, { passive: true })
     const observer = new ResizeObserver(update)
-    observer.observe(body)
+    observer.observe(host)
     return () => {
-      body.removeEventListener('scroll', update)
+      host.removeEventListener('scroll', update)
       observer.disconnect()
     }
   }, [])
 
   return (
-    <div className={className === undefined ? css.scrollHost : `${css.scrollHost} ${className}`}>
-      <div ref={bodyRef} className={css.scrollBody}>{children}</div>
+    <div ref={hostRef} className={className === undefined ? css.scrollRail : `${css.scrollRail} ${className}`}>
       {thumb === undefined ? null : (
-        <div className={css.scrollOverlay} aria-hidden="true">
-          <div className={css.scrollThumb} style={{ height: thumb.height, transform: `translateY(${thumb.top}px)` }} />
+        <div className={css.scrollThumbWrap} aria-hidden="true">
+          <div className={css.scrollOverlay} style={{ height: thumb.track - 4 }}>
+            <div className={css.scrollThumb} style={{ height: thumb.height, transform: `translateY(${thumb.top}px)` }} />
+          </div>
         </div>
       )}
+      {children}
     </div>
   )
 }

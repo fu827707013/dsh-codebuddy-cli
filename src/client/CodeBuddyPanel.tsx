@@ -47,7 +47,7 @@ export interface CodeBuddyPanelInjected {
 export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
   if (t === undefined) throw new Error('CodeBuddy panel requires its translation function')
   return (
-    <div className={css.panel}>
+    <OverlayScroll className={css.panel}>
       <div className={css.panelMasthead}>
         {close === undefined ? null : (
           <button
@@ -64,10 +64,8 @@ export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
         )}
         <h2 className={css.panelTitle}>{t('title')}</h2>
       </div>
-      <OverlayScroll className={css.panelScroll}>
-        <CodeBuddyConfigBody t={t} />
-      </OverlayScroll>
-    </div>
+      <CodeBuddyConfigBody t={t} />
+    </OverlayScroll>
   )
 }
 
@@ -81,11 +79,9 @@ export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
 export function CodeBuddySettingsPage({ t }: Partial<CodeBuddyPanelInjected>) {
   if (t === undefined) throw new Error('CodeBuddy settings page requires its translation function')
   return (
-    <div className={css.panel}>
-      <OverlayScroll className={css.panelScroll}>
-        <CodeBuddyConfigBody t={t} />
-      </OverlayScroll>
-    </div>
+    <OverlayScroll className={css.panel}>
+      <CodeBuddyConfigBody t={t} />
+    </OverlayScroll>
   )
 }
 
