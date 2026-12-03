@@ -23,8 +23,14 @@ import { installSettingsSectionCompat, resolveSettingsNamespaceCompat } from './
 import { CODEBUDDY_DOCK_SEGMENTS } from './status-paths.ts'
 import type { CodeBuddyDockSegment } from './status-paths.ts'
 import type { CodeBuddyEntrySwitches } from './status-paths.ts'
+import { CodeBuddyContextWindowStore } from './context-window-store.ts'
 
 export { CODEBUDDY_PROVIDER, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, createCodeBuddyAdapter, type CodeBuddyAdapter } from './adapter.ts'
+export {
+  CodeBuddyContextWindowStore,
+  CODEBUDDY_CONTEXT_WINDOWS_FILENAME,
+  codebuddyContextWindowsPath,
+} from './context-window-store.ts'
 export { createCodeBuddyShim, type CodeBuddyShim } from './shim.ts'
 export {
   FALLBACK_CODEBUDDY_MODELS,
@@ -264,7 +270,17 @@ export function apply(ctx: Context, rawConfig: Config): void {
   })
   const catalog = new CodeBuddyCatalog()
   const shim = createCodeBuddyShim({ store, client, catalog, logger: ctx.logger })
-
+  // Per-model local context caps live beside the account store under `$DSH_HOME`,
+  // not in the settings document: they are a live-read narrowing the adapter
+  // applies per `getModels()` call, and the settings schema has no array-of-object
+  // field that could carry them without exposing them to the generated form.
+  const contextWindowStore = new CodeBuddyContextWindowStore()
+  /**
+   * Rebuild the provider snapshot so a fresh cap reaches the picker and the
+   * compaction thresholds without waiting for a restart. Assigned once the
+   * shim holds its port (the adapter cannot exist before that).
+   */
+  let refreshProvider: (() => void) | undefined
   // The authoritative configuration read. The settings document is the source
   // of truth once it exists, so read the live section on every call rather than
   // keeping the value DSH passed at startup: a live edit would otherwise keep
@@ -382,6 +398,15 @@ export function apply(ctx: Context, rawConfig: Config): void {
     setShowDockOnOtherProviders,
     dockSegments,
     setDockSegments,
+    // Read live: the adapter's `getModels` is the surface both the picker and
+    // the compaction thresholds go through, so a stored cap applies on the next
+    // read without re-registering anything.
+    contextWindows: () => contextWindowStore.get(),
+    setContextWindow: async (model, window) => {
+      const limits = await contextWindowStore.set(model, window)
+      refreshProvider?.()
+      return limits
+    },
     entrySwitches,
     setEntrySwitches,
     settingsWritable: () => ctx.get('settings') !== undefined,
@@ -426,9 +451,11 @@ export function apply(ctx: Context, rawConfig: Config): void {
           store,
           catalog,
           enabledModels,
+          contextWindows: () => contextWindowStore.get(),
           resolveAttachments: () => ctx.get('attachments'),
         })
         invalidate = codebuddy.invalidate
+        refreshProvider = codebuddy.invalidate
 
         let releaseAdapter: (() => void) | undefined
         let releaseDirectory: (() => void) | undefined
@@ -492,5 +519,14 @@ export function apply(ctx: Context, rawConfig: Config): void {
     })
     .catch((error: unknown) => {
       ctx.logger.error('dsh-codebuddy-cli: loopback endpoint failed to start; provider not registered', error)
+    })
+
+  // Load the caps once, then rebuild the snapshot so the very first picker read
+  // after a restart already carries them. A missing document is normal (no caps
+  // were ever stored) and `load()` treats it as an empty set.
+  void contextWindowStore.load()
+    .then(() => refreshProvider?.())
+    .catch((error: unknown) => {
+      ctx.logger.warn('dsh-codebuddy-cli: stored context lengths unreadable; serving the upstream lengths', error)
     })
 }

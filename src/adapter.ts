@@ -127,6 +127,14 @@ export interface CodeBuddyAdapterOptions {
    * picker read without re-registering the provider.
    */
   enabledModels?: () => readonly string[] | undefined
+  /**
+   * Read the user's per-model local context caps at call time, keyed by model id.
+   * Read live for the same reason as {@link enabledModels}: a cap edited in the
+   * card applies to the next picker read. See {@link downwardContextWindow} —
+   * a cap only ever narrows a model, and it only moves the harness's own
+   * compaction thresholds.
+   */
+  contextWindows?: () => Readonly<Record<string, number>> | undefined
   /** Resolve the durable attachment service at request time, when present. */
   resolveAttachments?: () => AttachmentStore | undefined
 }
@@ -209,8 +217,31 @@ export function reasoningFields(info: CodeBuddyModelInfo): { reasoning: boolean;
   return { reasoning: true, thinkingLevelMap: map as ThinkingLevelMap }
 }
 
+/**
+ * Apply a stored local cap to a model's declared context length.
+ *
+ * Only a *smaller* number wins. The upstream length is what CodeBuddy itself
+ * accepts, so a stored value above it could never be honored and would only lie
+ * to the host: the harness would size requests and compaction thresholds for a
+ * context the route rejects. Nonsense values (zero, negative, fractional, NaN)
+ * are ignored the same way.
+ *
+ * The winning number reaches the harness as the model's `contextWindow`, which
+ * is what its compaction thresholds derive from — it changes no upstream
+ * behavior.
+ */
+export function downwardContextWindow(upstream: number, requested: number | undefined): number {
+  if (requested === undefined) return upstream
+  if (!Number.isSafeInteger(requested) || requested <= 0) return upstream
+  return requested < upstream ? requested : upstream
+}
+
 /** Build one pi-ai model descriptor pointing at the loopback shim. */
-function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
+function toPiModel(
+  info: CodeBuddyModelInfo,
+  baseUrl: string,
+  contextWindows?: Readonly<Record<string, number>>,
+): Model<Api> {
   return {
     id: info.id,
     name: info.name,
@@ -220,7 +251,7 @@ function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
     input: info.supportsImages === true ? ['text', 'image'] : ['text'],
     ...reasoningFields(info),
     cost: NO_COST,
-    contextWindow: info.contextWindow,
+    contextWindow: downwardContextWindow(info.contextWindow, contextWindows?.[info.id]),
     maxTokens: info.maxTokens,
   } as unknown as Model<Api>
 }
@@ -231,13 +262,16 @@ function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
  * ephemeral port applies from the first snapshot after startup.
  */
 export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBuddyAdapter {
-  const { shim, store, catalog, enabledModels, resolveAttachments } = options
+  const { shim, store, catalog, enabledModels, resolveAttachments, contextWindows } = options
 
   const buildModels = (): Model<Api>[] => {
     // The OpenAI SDK pi-ai drives appends `/chat/completions` to baseURL,
     // so the shim's routes line up with the `/v1` prefix in place.
     const baseUrl = `${shim.baseUrl()}/v1`
-    return catalog.current().map(info => toPiModel(info, baseUrl))
+    // Read the caps per build, not once: `getModels` is the live read the picker
+    // and the compaction thresholds both go through, so an edit lands there.
+    const caps = contextWindows?.()
+    return catalog.current().map(info => toPiModel(info, baseUrl, caps))
   }
 
   const base = createProvider({

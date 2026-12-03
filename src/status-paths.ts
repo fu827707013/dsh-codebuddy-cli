@@ -25,6 +25,19 @@ export const CODEBUDDY_MODELS_PATH = '/plugins/dsh-codebuddy-cli/enabled-models'
 export const CODEBUDDY_DOCK_PREFERENCE_PATH = '/plugins/dsh-codebuddy-cli/dock-preference'
 
 /**
+ * Plugin-owned write endpoint for one model's local context cap.
+ *
+ * The cap is a *narrowing* of the length CodeBuddy declares, never a widening:
+ * the upstream route cannot be asked for more than it accepts, so the only
+ * honest edit is a smaller number, and it reaches the Harness solely as the
+ * model's `contextWindow` — i.e. the number its compaction thresholds derive
+ * from. It changes nothing about what CodeBuddy itself accepts, which is why the
+ * card labels it "only affects the local compaction decision". Same
+ * loopback/Origin/JSON gates as the other write routes.
+ */
+export const CODEBUDDY_CONTEXT_WINDOW_PATH = '/plugins/dsh-codebuddy-cli/context-window'
+
+/**
  * The entry switches route: GET reads, POST writes.
  *
  * Declared next to the other route paths so every address this plugin serves is
@@ -229,6 +242,31 @@ export interface CodeBuddyWebModelSelection {
 export interface CodeBuddyEnabledModelsRequest {
   /** Model ids to offer. An empty array clears the restriction. */
   readonly enabledModels: readonly string[]
+}
+
+/**
+ * Context lengths the card shows on its Models tab.
+ *
+ * Two facts travel separately on purpose. `upstream` is what CodeBuddy itself
+ * declares — read-only, and the number the honest display has to start from.
+ * `limits` is what this plugin actually narrowed for the Harness's compaction
+ * thresholds; an entry only appears when it is strictly below the upstream
+ * length, so the card can tell "capped" from "untouched" without re-deriving
+ * the rule.
+ */
+export interface CodeBuddyWebContextWindows {
+  /** Upstream-declared context length per available model id. */
+  readonly upstream: Readonly<Record<string, number>>
+  /** Local caps in effect, always strictly below the upstream length. */
+  readonly limits: Readonly<Record<string, number>>
+}
+
+/** Request body of the context-window write route. */
+export interface CodeBuddyContextWindowRequest {
+  /** Model id whose local cap changes. */
+  readonly model: string
+  /** New cap in tokens, or `null` to drop the cap and advertise the upstream length. */
+  readonly contextWindow: number | null
 }
 
 /** One stored account as the card's account panel renders it. */
@@ -445,5 +483,11 @@ export type CodeBuddyWebStatus =
     dockSegments?: readonly CodeBuddyDockSegment[]
     /** See the signed-out variant: whether the segment choice can be saved. */
     dockSegmentsWritable?: boolean
+    /**
+     * Context lengths for the Models tab: the upstream-declared value per model
+     * plus the local caps this plugin narrowed. Absent when the catalog is
+     * empty or the Host predates the field.
+     */
+    contextWindows?: CodeBuddyWebContextWindows
     }
   | { status: 'error'; message: string }

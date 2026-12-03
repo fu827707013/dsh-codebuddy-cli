@@ -33,12 +33,15 @@ import {
   CODEBUDDY_CREDIT_STATS_PATH,
   CODEBUDDY_IMPORT_ACCOUNT_PATH,
   CODEBUDDY_ENTRY_SWITCHES_PATH,
+  CODEBUDDY_CONTEXT_WINDOW_PATH,
   DEFAULT_ENTRY_SWITCHES,
 } from './status-paths.ts'
 import type {
   CodeBuddyCheckInOutcome,
   CodeBuddyCheckInRequest,
   CodeBuddyWebAccount,
+  CodeBuddyWebContextWindows,
+  CodeBuddyContextWindowRequest,
   CodeBuddyWebCredits,
   CodeBuddyWebModelBadge,
   CodeBuddyWebModelChoice,
@@ -66,6 +69,7 @@ export {
   CODEBUDDY_CREDIT_STATS_PATH,
   CODEBUDDY_IMPORT_ACCOUNT_PATH,
   CODEBUDDY_ENTRY_SWITCHES_PATH,
+  CODEBUDDY_CONTEXT_WINDOW_PATH,
 } from './status-paths.ts'
 export type {
   CodeBuddyWebStatus,
@@ -110,6 +114,19 @@ export interface CodeBuddyStatusRouteOptions {
   dockSegments?: () => readonly DockSegment[] | undefined
   /** Persist the dock segments; false when no settings provider is attached. */
   setDockSegments?: (value: readonly DockSegment[]) => Promise<boolean>
+  /**
+   * Read the stored per-model local context caps.
+   *
+   * These are *narrowings* of the length CodeBuddy declares: the upstream length
+   * is the ceiling, and a cap below it only moves the Harness's own compaction
+   * thresholds. Absent means "no caps stored".
+   */
+  contextWindows?: () => Readonly<Record<string, number>> | undefined
+  /**
+   * Persist one model's local cap, `null` clearing it. Absent disables the write
+   * route (501), which the card renders as read-only.
+   */
+  setContextWindow?: (model: string, window: number | null) => Promise<Readonly<Record<string, number>>>
   /**
    * Read which built-in entry points render.
    *
@@ -223,6 +240,36 @@ function rateMapOf(models: readonly CodeBuddyModelInfo[]): CodeBuddyWebRateMap |
 }
 
 /**
+ * Build the Models tab's context-length facts, or undefined for an empty catalog.
+ *
+ * `upstream` mirrors what CodeBuddy declares per model — the ceiling a local cap
+ * cannot cross. `limits` only carries caps that are actually in effect: a stored
+ * number at or above the upstream length is ignored by the adapter
+ * (`downwardContextWindow`), so reporting it as applied would promise a
+ * compaction threshold the harness does not use.
+ *
+ * @param models - the full catalog.
+ * @param stored - the persisted caps, or undefined when none are stored.
+ */
+function contextWindowsOf(
+  models: readonly CodeBuddyModelInfo[],
+  stored: Readonly<Record<string, number>> | undefined,
+): CodeBuddyWebContextWindows | undefined {
+  if (models.length === 0) return undefined
+  const upstream: Record<string, number> = {}
+  const limits: Record<string, number> = {}
+  for (const model of models) {
+    if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0) continue
+    upstream[model.id] = model.contextWindow
+    const cap = stored?.[model.id]
+    if (cap !== undefined && Number.isSafeInteger(cap) && cap > 0 && cap < model.contextWindow) {
+      limits[model.id] = cap
+    }
+  }
+  return { upstream, limits }
+}
+
+/**
  * Build the card's checkbox list: every served model with the offered state the
  * Host actually applies.
  *
@@ -308,21 +355,29 @@ export async function codeBuddyWebStatus(
   const statusWithCatalog: CodeBuddyWebStatus = selection === undefined
     ? statusWithRates
     : { ...statusWithRates, selection }
+  // Context lengths ride the same document: the card renders the upstream length
+  // it must not exceed, and the local caps actually narrowing it. A stored value
+  // above the upstream length is not in effect (see `downwardContextWindow`),
+  // so it is left out of `limits` rather than reported as applied.
+  const contextWindows = contextWindowsOf(models, deps.contextWindows?.())
+  const statusWithContexts: CodeBuddyWebStatus = contextWindows === undefined
+    ? statusWithCatalog
+    : { ...statusWithCatalog, contextWindows }
   try {
     const credential = await deps.store.current()
     if (credential !== undefined) {
       const cached = creditsCache?.entry
       if (cached !== undefined && Date.now() - cached.at < CREDITS_CACHE_TTL_MS) {
-        return { ...statusWithCatalog, credits: cached.credits }
+        return { ...statusWithContexts, credits: cached.credits }
       }
       const credits = await deps.client.fetchCredits(credential)
       if (creditsCache !== undefined) creditsCache.entry = { at: Date.now(), credits }
-      return { ...statusWithCatalog, credits }
+      return { ...statusWithContexts, credits }
     }
   } catch (error: unknown) {
-    return { ...statusWithCatalog, creditsError: safeMessage(error) }
+    return { ...statusWithContexts, creditsError: safeMessage(error) }
   }
-  return statusWithCatalog
+  return statusWithContexts
 }
 
 /** Convert an AccountSummary to the web-facing shape. */
@@ -683,6 +738,77 @@ export function codeBuddyDockPreferenceHandler(
 }
 
 /**
+ * The per-model context-cap write handler.
+ *
+ * Same gate as the other write routes: POST only, loopback Host, a loopback
+ * `Origin` when one is present, JSON content type. The stored number is a
+ * *narrowing* only — a value at or above what CodeBuddy declares is rejected
+ * with 400 rather than silently clamped, because the card's whole promise is
+ * that the number it shows is the number the harness uses. A catalog id the
+ * plugin does not serve is rejected too, so a stale card cannot write a cap
+ * nothing will ever read.
+ */
+export function codeBuddyContextWindowHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const write = deps.setContextWindow
+    if (write === undefined) {
+      json(res, 501, { error: 'context-window-not-writable' })
+      return
+    }
+    let parsed: CodeBuddyContextWindowRequest | undefined
+    try {
+      const body: unknown = JSON.parse(await readBody(req))
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Error('not an object')
+      const record = body as { model?: unknown; contextWindow?: unknown }
+      const model = record.model
+      if (typeof model !== 'string' || model === '') throw new Error('model must be a non-empty string')
+      const window = record.contextWindow
+      // `null` clears the cap; anything else must be a positive integer.
+      if (window !== null && !(typeof window === 'number' && Number.isSafeInteger(window) && window > 0)) {
+        throw new Error('contextWindow must be a positive integer or null')
+      }
+      parsed = { model, contextWindow: window as number | null }
+    } catch {
+      json(res, 400, { error: 'expected {"model": string, "contextWindow": positive integer | null}' })
+      return
+    }
+    try {
+      const model = deps.models().find(entry => entry.id === parsed.model)
+      if (model === undefined) {
+        json(res, 404, { error: 'model-not-served' })
+        return
+      }
+      if (parsed.contextWindow !== null) {
+        const upstream = model.contextWindow
+        // Widen requests are refused, never clamped: the upstream route cannot
+        // accept them, and quietly storing a different number would misreport
+        // what the compaction thresholds run on.
+        if (!Number.isSafeInteger(upstream) || upstream <= 0 || parsed.contextWindow >= upstream) {
+          json(res, 400, {
+            error: `contextWindow must be below the upstream length (${String(upstream)})`,
+            upstreamContextWindow: upstream,
+          })
+          return
+        }
+      }
+      const limits = await write(parsed.model, parsed.contextWindow)
+      // Echo the caps as persisted, so the card re-seeds from the Host instead
+      // of trusting its own optimistic state.
+      json(res, 200, { model: parsed.model, contextWindow: parsed.contextWindow, limits })
+    } catch (error: unknown) {
+      json(res, 500, { error: safeMessage(error) })
+    }
+  }
+}
+
+/**
  * The daily check-in write handler.
  *
  * Same strict gate as the enabled-model write: POST only, loopback Host, a
@@ -775,6 +901,11 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       path: CODEBUDDY_ENTRY_SWITCHES_PATH,
       handler: codeBuddyEntrySwitchesHandler(deps),
     })
+    const disposeContextWindow = ctx.webServer.register({
+      kind: 'exact',
+      path: CODEBUDDY_CONTEXT_WINDOW_PATH,
+      handler: codeBuddyContextWindowHandler(deps),
+    })
     const disposeCheckIn = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_CHECKIN_PATH,
@@ -815,6 +946,7 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       disposeModels()
       disposeDockPreference()
       disposeEntrySwitches()
+      disposeContextWindow()
       disposeCheckIn()
       disposeLoginStart()
       disposeLoginPoll()
