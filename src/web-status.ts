@@ -122,6 +122,8 @@ export interface CodeBuddyStatusRouteOptions {
    * thresholds. Absent means "no caps stored".
    */
   contextWindows?: () => Readonly<Record<string, number>> | undefined
+  /** Read context lengths fixed by the plugin config (`modelOverrides`). */
+  contextWindowOverrides?: () => Readonly<Record<string, number>> | undefined
   /**
    * Persist one model's local cap, `null` clearing it. Absent disables the write
    * route (501), which the card renders as read-only.
@@ -254,19 +256,23 @@ function rateMapOf(models: readonly CodeBuddyModelInfo[]): CodeBuddyWebRateMap |
 function contextWindowsOf(
   models: readonly CodeBuddyModelInfo[],
   stored: Readonly<Record<string, number>> | undefined,
+  overrides?: Readonly<Record<string, number>> | undefined,
 ): CodeBuddyWebContextWindows | undefined {
   if (models.length === 0) return undefined
   const upstream: Record<string, number> = {}
   const limits: Record<string, number> = {}
+  const fixedLimits: Record<string, number> = {}
   for (const model of models) {
     if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0) continue
     upstream[model.id] = model.contextWindow
-    const cap = stored?.[model.id]
+    const fixed = overrides?.[model.id]
+    const cap = fixed ?? stored?.[model.id]
     if (cap !== undefined && Number.isSafeInteger(cap) && cap > 0 && cap < model.contextWindow) {
       limits[model.id] = cap
+      if (fixed !== undefined) fixedLimits[model.id] = fixed
     }
   }
-  return { upstream, limits }
+  return { upstream, limits, ...Object.keys(fixedLimits).length === 0 ? {} : { overrides: fixedLimits } }
 }
 
 /**
@@ -290,6 +296,8 @@ function selectionOf(
 ): CodeBuddyWebModelSelection | undefined {
   if (models.length === 0) return undefined
   const offered = new Set(filterEnabledModels(models, enabled).map(model => model.id))
+  const known = new Set(models.map(model => model.id))
+  const staleModels = (enabled ?? []).filter(id => !known.has(id))
   const choices: readonly CodeBuddyWebModelChoice[] = models.map(model => {
     const rate = normalizeCredits(model.billing?.credits)
     return {
@@ -301,7 +309,12 @@ function selectionOf(
       ...rate === undefined ? {} : { credits: rate },
     }
   })
-  return { choices, restricted: offered.size < models.length, writable }
+  return {
+    choices,
+    restricted: offered.size < models.length,
+    writable,
+    ...staleModels.length === 0 ? {} : { staleModels },
+  }
 }
 
 /**
@@ -359,7 +372,7 @@ export async function codeBuddyWebStatus(
   // it must not exceed, and the local caps actually narrowing it. A stored value
   // above the upstream length is not in effect (see `downwardContextWindow`),
   // so it is left out of `limits` rather than reported as applied.
-  const contextWindows = contextWindowsOf(models, deps.contextWindows?.())
+  const contextWindows = contextWindowsOf(models, deps.contextWindows?.(), deps.contextWindowOverrides?.())
   const statusWithContexts: CodeBuddyWebStatus = contextWindows === undefined
     ? statusWithCatalog
     : { ...statusWithCatalog, contextWindows }

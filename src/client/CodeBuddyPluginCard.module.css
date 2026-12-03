@@ -1315,6 +1315,16 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+.staleNote {
+  color: var(--dsw-alias-label-error);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.contextFieldFixed {
+  color: var(--dsw-alias-label-secondary);
+}
+
 .contextFieldError {
   color: var(--dsw-alias-label-error);
   cursor: help;

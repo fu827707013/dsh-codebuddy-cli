@@ -219,27 +219,33 @@ function ModelOfferRow({ model, t }: {
  * overwrite a half-typed number, and a landed write clears the draft so the
  * polled document becomes the source again.
  */
-function ContextLengthField({ model, contextWindows, writable, onSaved, t }: {
+function ContextLengthField({ model, contextWindows, writable, fixed, onSaved, t }: {
   model: string
   contextWindows: CodeBuddyWebContextWindows
   /** Whether the Host can persist a write; false renders the input disabled. */
   writable: boolean
+  /** Config-fixed override, when the plugin config owns this model's length. */
+  fixed?: number | undefined
   /** Ask the card to re-read the status document after a landed write. */
   onSaved?: (() => void) | undefined
   t: CodeBuddyPluginCardInjected['t']
 }): React.ReactNode {
   const upstream = contextWindows.upstream[model]
   const limit = contextWindows.limits[model]
+  const overridden = fixed !== undefined
   const [draft, setDraft] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
 
   if (upstream === undefined) return null
-  const value = draft ?? (limit === undefined ? '' : String(limit))
-  const disabled = !writable || busy
+  const value = overridden ? String(fixed) : draft ?? (limit === undefined ? '' : String(limit))
+  const disabled = overridden || !writable || busy
 
   const save = async (raw: string): Promise<void> => {
+    // A config-fixed value is owned by the settings document; the card cannot
+    // write it and the input is disabled, so a stray blur is a no-op.
+    if (overridden) return
     const trimmed = raw.trim()
     const target = trimmed === '' ? null : Number(trimmed)
     if (target !== null && (!Number.isSafeInteger(target) || target <= 0 || target >= upstream)) {
@@ -306,10 +312,11 @@ function ContextLengthField({ model, contextWindows, writable, onSaved, t }: {
         }}
       />
       {saved ? <span className={css.contextFieldSaved}>{t('contextWindowSaved')}</span> : null}
+      {overridden ? <span className={css.contextFieldFixed}>{t('contextWindowFromConfig')}</span> : null}
       {error === undefined ? null : (
         <span className={css.contextFieldError} title={error} role="alert">!</span>
       )}
-      {limit === undefined ? null : (
+      {limit === undefined || overridden ? null : (
         <button
           type="button"
           className={css.contextReset}
@@ -408,6 +415,12 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
       <p className={css.bodyText} style={{ margin: 0 }}>
         {selection.restricted ? t('optionalModelsHint') : t('optionalModelsAllHint')}
       </p>
+      {selection.staleModels === undefined || selection.staleModels.length === 0 ? null : (
+        <p className={cx(css.bodyText, css.staleNote)} style={{ margin: 0 }}>
+          {t('optionalModelsStale', { count: selection.staleModels.length, ids: selection.staleModels.join(', ') })}
+          {selection.restricted ? null : ` ${t('optionalModelsStaleAll')}`}
+        </p>
+      )}
       <div className={css.modelGrid}>
         {selection.choices.map(choice => (
           <div
@@ -436,6 +449,7 @@ function ModelSelection({ selection, contextWindows, onSaved, t }: {
                 model={choice.id}
                 contextWindows={contextWindows}
                 writable={selection.writable}
+                fixed={contextWindows.overrides?.[choice.id]}
                 onSaved={onSaved}
                 t={t}
               />

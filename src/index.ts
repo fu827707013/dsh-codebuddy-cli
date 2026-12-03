@@ -188,6 +188,18 @@ export interface Config {  /** Explicit CodeBuddy CLI auth-file path, overriding
   showSidebarPanel?: boolean
   /** Whether the Plugins page shows the bundle/row configuration for this plugin. */
   showPluginsConfig?: boolean
+  /**
+   * Per-model overrides merged on top of the live CodeBuddy catalog.
+   *
+   * The Host's model page persists only fields the schema declares, so a
+   * narrower `contextWindow` lives here (issue #19). A value above the
+   * catalog length is never applied: the upstream route rejects the extra
+   * tokens, and advertising them would only make the harness plan a window it
+   * cannot serve (see `downwardContextWindow`). The card's own editor writes
+   * the local cap file instead; a config value wins over that file.
+   */
+  modelOverrides?: Record<string, { contextWindow?: number }>
+
 }
 
 /**
@@ -251,6 +263,13 @@ export const Config: z<Config> = z.object({
     .description('Show the CodeBuddy CLI configuration on the Plugins page')
     .default(true)
     .volatile(),
+  modelOverrides: z.dict(z.object({
+    contextWindow: z.number().min(1).step(1)
+      .description('Context length the harness plans for this model; values at or above the catalog length are ignored'),
+  }))
+    .description('Per-model overrides merged over the live catalog (like dsh-llm-deepseek modelOverrides)')
+    .default({})
+    .volatile(),
 }) as unknown as z<Config>
 
 /**
@@ -295,6 +314,21 @@ export function apply(ctx: Context, rawConfig: Config): void {
   }
   let current = (): Config => readLiveConfig()
   const enabledModels = (): readonly string[] | undefined => current().enabledModels
+
+/**
+ * `contextWindow` values from the `modelOverrides` config, flattened for the
+ * adapter. Read live for the same reason as {@link enabledModels}.
+ */
+const modelContextOverrides = (): Readonly<Record<string, number>> | undefined => {
+  const overrides = current().modelOverrides
+  if (overrides === undefined) return undefined
+  const caps: Record<string, number> = {}
+  for (const [model, value] of Object.entries(overrides)) {
+    const cap = value?.contextWindow
+    if (cap !== undefined && Number.isSafeInteger(cap) && cap > 0) caps[model] = cap
+  }
+  return Object.keys(caps).length === 0 ? undefined : caps
+}
 
   /**
    * Persist a model selection into this plugin's settings section.
@@ -402,6 +436,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     // the compaction thresholds go through, so a stored cap applies on the next
     // read without re-registering anything.
     contextWindows: () => contextWindowStore.get(),
+    contextWindowOverrides: modelContextOverrides,
     setContextWindow: async (model, window) => {
       const limits = await contextWindowStore.set(model, window)
       refreshProvider?.()
@@ -452,6 +487,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
           catalog,
           enabledModels,
           contextWindows: () => contextWindowStore.get(),
+          modelOverrides: modelContextOverrides,
           resolveAttachments: () => ctx.get('attachments'),
         })
         invalidate = codebuddy.invalidate

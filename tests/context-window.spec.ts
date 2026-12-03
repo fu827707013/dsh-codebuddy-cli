@@ -264,3 +264,45 @@ describe('the context-window route', () => {
     expect(CODEBUDDY_CONTEXT_WINDOWS_FILENAME).toBe('codebuddy-context-windows.json')
   })
 })
+
+describe('the plugin-config model overrides', () => {
+  function adapter(
+    caps: () => Readonly<Record<string, number>>,
+    overrides: () => Readonly<Record<string, number>> | undefined,
+  ) {
+    const catalog = new CodeBuddyCatalog()
+    catalog.set([...FALLBACK_CODEBUDDY_MODELS])
+    const shim = {
+      ready: Promise.resolve(), baseUrl: () => 'http://127.0.0.1:1', token: () => 'test', close: async () => {},
+    } as unknown as CodeBuddyShim
+    const store = { resolve: async () => undefined } as unknown as CodeBuddyCredentialStore
+    return createCodeBuddyAdapter({ shim, store, catalog, contextWindows: caps, modelOverrides: overrides })
+  }
+
+  const length = async (codebuddy: ReturnType<typeof adapter>, id: string): Promise<number | undefined> =>
+    (await codebuddy.adapter.resolveModel('codebuddy-cli', id)).context?.contextWindow
+
+  it('prefers the config value over the local cap file', async () => {
+    const codebuddy = adapter(() => ({ 'glm-5.2': NARROWER }), () => ({ 'glm-5.2': 300_000 }))
+    expect(await length(codebuddy, 'glm-5.2')).toBe(300_000)
+  })
+
+  it('falls back to the file cap for models the config leaves alone', async () => {
+    const codebuddy = adapter(() => ({ 'glm-5.2': NARROWER }), () => ({ hy3: 100_000 }))
+    expect(await length(codebuddy, 'glm-5.2')).toBe(NARROWER)
+    expect(await length(codebuddy, 'hy3')).toBe(100_000)
+  })
+
+  it('clamps a config value that asks for more than the catalog length', async () => {
+    const codebuddy = adapter(() => ({}), () => ({ 'glm-5.2': UPSTREAM + 1 }))
+    expect(await length(codebuddy, 'glm-5.2')).toBe(UPSTREAM)
+  })
+
+  it('answers the catalog length when the config disappears', async () => {
+    let overrides: Record<string, number> | undefined = { 'glm-5.2': 300_000 }
+    const codebuddy = adapter(() => ({}), () => overrides)
+    expect(await length(codebuddy, 'glm-5.2')).toBe(300_000)
+    overrides = undefined
+    expect(await length(codebuddy, 'glm-5.2')).toBe(UPSTREAM)
+  })
+})

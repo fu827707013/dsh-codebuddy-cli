@@ -135,6 +135,12 @@ export interface CodeBuddyAdapterOptions {
    * compaction thresholds.
    */
   contextWindows?: () => Readonly<Record<string, number>> | undefined
+  /**
+   * Read per-model caps fixed by the plugin config (`modelOverrides`).
+   * Precedence over {@link contextWindows}: the config field is the settings
+   * document's own value, while the cap file backs the card's editor.
+   */
+  modelOverrides?: () => Readonly<Record<string, number>> | undefined
   /** Resolve the durable attachment service at request time, when present. */
   resolveAttachments?: () => AttachmentStore | undefined
 }
@@ -241,6 +247,7 @@ function toPiModel(
   info: CodeBuddyModelInfo,
   baseUrl: string,
   contextWindows?: Readonly<Record<string, number>>,
+  overrides?: Readonly<Record<string, number>>,
 ): Model<Api> {
   return {
     id: info.id,
@@ -251,7 +258,7 @@ function toPiModel(
     input: info.supportsImages === true ? ['text', 'image'] : ['text'],
     ...reasoningFields(info),
     cost: NO_COST,
-    contextWindow: downwardContextWindow(info.contextWindow, contextWindows?.[info.id]),
+    contextWindow: downwardContextWindow(info.contextWindow, overrides?.[info.id] ?? contextWindows?.[info.id]),
     maxTokens: info.maxTokens,
   } as unknown as Model<Api>
 }
@@ -262,7 +269,7 @@ function toPiModel(
  * ephemeral port applies from the first snapshot after startup.
  */
 export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBuddyAdapter {
-  const { shim, store, catalog, enabledModels, resolveAttachments, contextWindows } = options
+  const { shim, store, catalog, enabledModels, resolveAttachments, contextWindows, modelOverrides } = options
 
   const buildModels = (): Model<Api>[] => {
     // The OpenAI SDK pi-ai drives appends `/chat/completions` to baseURL,
@@ -271,7 +278,9 @@ export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBu
     // Read the caps per build, not once: `getModels` is the live read the picker
     // and the compaction thresholds both go through, so an edit lands there.
     const caps = contextWindows?.()
-    return catalog.current().map(info => toPiModel(info, baseUrl, caps))
+    // The config overrides are read live for the same reason as the caps below.
+    const overrides = modelOverrides?.()
+    return catalog.current().map(info => toPiModel(info, baseUrl, caps, overrides))
   }
 
   const base = createProvider({

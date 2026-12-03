@@ -236,6 +236,15 @@ export interface CodeBuddyWebModelSelection {
    * controls instead of failing the write.
    */
   readonly writable: boolean
+  /**
+   * Saved model ids the current catalog does not carry (absent or empty when
+   * every stored id still exists). A non-empty list next to `restricted:
+   * false` means the stored selection went fully stale: every model is offered
+   * again, and the card has to say so instead of presenting a fresh all-checked
+   * list as the deliberate choice (see issue #18).
+   */
+  readonly staleModels?: readonly string[]
+
 }
 
 /** Request body of the enabled-model write route. */
@@ -259,6 +268,13 @@ export interface CodeBuddyWebContextWindows {
   readonly upstream: Readonly<Record<string, number>>
   /** Local caps in effect, always strictly below the upstream length. */
   readonly limits: Readonly<Record<string, number>>
+  /**
+   * Caps fixed by the plugin config (`modelOverrides`), already applied.
+   * The card shows these read-only: the settings document owns them, and a
+   * card write only reaches the local cap file.
+   */
+  readonly overrides?: Readonly<Record<string, number>>
+
 }
 
 /** Request body of the context-window write route. */

@@ -676,6 +676,12 @@ interface CodeBuddyAdapterOptions {
    * compaction thresholds.
    */
   contextWindows?: () => Readonly<Record<string, number>> | undefined;
+  /**
+   * Read per-model caps fixed by the plugin config (`modelOverrides`).
+   * Precedence over {@link contextWindows}: the config field is the settings
+   * document's own value, while the cap file backs the card's editor.
+   */
+  modelOverrides?: () => Readonly<Record<string, number>> | undefined;
   /** Resolve the durable attachment service at request time, when present. */
   resolveAttachments?: () => AttachmentStore | undefined;
 }
@@ -908,6 +914,19 @@ interface Config {
   showSidebarPanel?: boolean;
   /** Whether the Plugins page shows the bundle/row configuration for this plugin. */
   showPluginsConfig?: boolean;
+  /**
+   * Per-model overrides merged on top of the live CodeBuddy catalog.
+   *
+   * The Host's model page persists only fields the schema declares, so a
+   * narrower `contextWindow` lives here (issue #19). A value above the
+   * catalog length is never applied: the upstream route rejects the extra
+   * tokens, and advertising them would only make the harness plan a window it
+   * cannot serve (see `downwardContextWindow`). The card's own editor writes
+   * the local cap file instead; a config value wins over that file.
+   */
+  modelOverrides?: Record<string, {
+    contextWindow?: number;
+  }>;
 }
 /**
  * The plugin's configuration schema.
