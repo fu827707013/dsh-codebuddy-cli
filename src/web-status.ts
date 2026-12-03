@@ -33,12 +33,18 @@ import {
   CODEBUDDY_CREDIT_STATS_PATH,
   CODEBUDDY_IMPORT_ACCOUNT_PATH,
   CODEBUDDY_ENTRY_SWITCHES_PATH,
+  CODEBUDDY_CONTEXT_WINDOW_PATH,
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
   DEFAULT_ENTRY_SWITCHES,
 } from './status-paths.ts'
 import type {
+  CodeBuddyAutoCheckIn,
+  CodeBuddyAutoCheckInPatch,
   CodeBuddyCheckInOutcome,
   CodeBuddyCheckInRequest,
   CodeBuddyWebAccount,
+  CodeBuddyWebContextWindows,
+  CodeBuddyContextWindowRequest,
   CodeBuddyWebCredits,
   CodeBuddyWebModelBadge,
   CodeBuddyWebModelChoice,
@@ -66,6 +72,8 @@ export {
   CODEBUDDY_CREDIT_STATS_PATH,
   CODEBUDDY_IMPORT_ACCOUNT_PATH,
   CODEBUDDY_ENTRY_SWITCHES_PATH,
+  CODEBUDDY_CONTEXT_WINDOW_PATH,
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
 } from './status-paths.ts'
 export type {
   CodeBuddyWebStatus,
@@ -88,6 +96,17 @@ export interface CodeBuddyStatusRouteOptions {
   fetchUsage?: (credential: import('./auth.ts').CodeBuddyCredential) => Promise<import('./upstream.ts').CodeBuddyUsageStats>
   /** Resolve the current model catalog for free/badge display. */
   models: () => readonly CodeBuddyModelInfo[]
+  /**
+   * Whether the catalog currently in `models()` came from upstream.
+   *
+   * False means only the built-in fallback exists: the card hides the whole
+   * model section rather than offering a roster that may already be retired.
+   * Absent means "assume loaded" so a host that predates the field keeps its
+   * previous behavior.
+   */
+  modelsLoaded?: () => boolean
+  /** Re-fetch the catalog; used by a status read when it is still unloaded. */
+  refreshModels?: () => Promise<void>
   /** Read the stored enabled-model allowlist; undefined means no restriction. */
   enabledModels?: () => readonly string[] | undefined
   /**
@@ -111,6 +130,21 @@ export interface CodeBuddyStatusRouteOptions {
   /** Persist the dock segments; false when no settings provider is attached. */
   setDockSegments?: (value: readonly DockSegment[]) => Promise<boolean>
   /**
+   * Read the stored per-model local context caps.
+   *
+   * These are *narrowings* of the length CodeBuddy declares: the upstream length
+   * is the ceiling, and a cap below it only moves the Harness's own compaction
+   * thresholds. Absent means "no caps stored".
+   */
+  contextWindows?: () => Readonly<Record<string, number>> | undefined
+  /** Read context lengths fixed by the plugin config (`modelOverrides`). */
+  contextWindowOverrides?: () => Readonly<Record<string, number>> | undefined
+  /**
+   * Persist one model's local cap, `null` clearing it. Absent disables the write
+   * route (501), which the card renders as read-only.
+   */
+  setContextWindow?: (model: string, window: number | null) => Promise<Readonly<Record<string, number>>>
+  /**
    * Read which built-in entry points render.
    *
    * The client half needs this before it registers anything: a disabled entry
@@ -121,6 +155,10 @@ export interface CodeBuddyStatusRouteOptions {
   entrySwitches?: () => CodeBuddyEntrySwitches
   /** Persist entry switches; false when no settings provider is attached. */
   setEntrySwitches?: (value: Partial<CodeBuddyEntrySwitches>) => Promise<boolean>
+  /** Read the daily auto-check-in preference (absent means "off, 09:00"). */
+  autoCheckIn?: () => CodeBuddyAutoCheckIn
+  /** Persist an auto-check-in patch; false when no settings provider is attached. */
+  setAutoCheckIn?: (patch: CodeBuddyAutoCheckInPatch) => Promise<boolean>
   /** Whether a settings provider is attached and could accept a write. */
   settingsWritable?: () => boolean
   /**
@@ -223,6 +261,40 @@ function rateMapOf(models: readonly CodeBuddyModelInfo[]): CodeBuddyWebRateMap |
 }
 
 /**
+ * Build the Models tab's context-length facts, or undefined for an empty catalog.
+ *
+ * `upstream` mirrors what CodeBuddy declares per model — the ceiling a local cap
+ * cannot cross. `limits` only carries caps that are actually in effect: a stored
+ * number at or above the upstream length is ignored by the adapter
+ * (`downwardContextWindow`), so reporting it as applied would promise a
+ * compaction threshold the harness does not use.
+ *
+ * @param models - the full catalog.
+ * @param stored - the persisted caps, or undefined when none are stored.
+ */
+function contextWindowsOf(
+  models: readonly CodeBuddyModelInfo[],
+  stored: Readonly<Record<string, number>> | undefined,
+  overrides?: Readonly<Record<string, number>> | undefined,
+): CodeBuddyWebContextWindows | undefined {
+  if (models.length === 0) return undefined
+  const upstream: Record<string, number> = {}
+  const limits: Record<string, number> = {}
+  const fixedLimits: Record<string, number> = {}
+  for (const model of models) {
+    if (!Number.isSafeInteger(model.contextWindow) || model.contextWindow <= 0) continue
+    upstream[model.id] = model.contextWindow
+    const fixed = overrides?.[model.id]
+    const cap = fixed ?? stored?.[model.id]
+    if (cap !== undefined && Number.isSafeInteger(cap) && cap > 0 && cap < model.contextWindow) {
+      limits[model.id] = cap
+      if (fixed !== undefined) fixedLimits[model.id] = fixed
+    }
+  }
+  return { upstream, limits, ...Object.keys(fixedLimits).length === 0 ? {} : { overrides: fixedLimits } }
+}
+
+/**
  * Build the card's checkbox list: every served model with the offered state the
  * Host actually applies.
  *
@@ -243,6 +315,8 @@ function selectionOf(
 ): CodeBuddyWebModelSelection | undefined {
   if (models.length === 0) return undefined
   const offered = new Set(filterEnabledModels(models, enabled).map(model => model.id))
+  const known = new Set(models.map(model => model.id))
+  const staleModels = (enabled ?? []).filter(id => !known.has(id))
   const choices: readonly CodeBuddyWebModelChoice[] = models.map(model => {
     const rate = normalizeCredits(model.billing?.credits)
     return {
@@ -254,7 +328,12 @@ function selectionOf(
       ...rate === undefined ? {} : { credits: rate },
     }
   })
-  return { choices, restricted: offered.size < models.length, writable }
+  return {
+    choices,
+    restricted: offered.size < models.length,
+    writable,
+    ...staleModels.length === 0 ? {} : { staleModels },
+  }
 }
 
 /**
@@ -263,24 +342,40 @@ function selectionOf(
  * failing the whole document, memoized briefly so the card and the composer
  * dock's polling share one upstream call per TTL window.
  */
+type SignedInStatus = Extract<CodeBuddyWebStatus, { status: 'signed-in' }>
+
 export async function codeBuddyWebStatus(
   deps: CodeBuddyStatusRouteOptions,
   creditsCache?: { entry?: CreditsCacheEntry },
 ): Promise<CodeBuddyWebStatus> {
   const authStatus = await deps.store.status()
   if (authStatus.state !== 'signed-in') return { status: 'signed-out' }
-  const status: CodeBuddyWebStatus = {
+  const status: SignedInStatus = {
     status: 'signed-in',
     ...authStatus.nickname === undefined ? {} : { nickname: authStatus.nickname },
     ...authStatus.domain === undefined || authStatus.domain === '' ? {} : { domain: authStatus.domain },
     ...authStatus.source === undefined ? {} : { source: authStatus.source },
     ...authStatus.expiresAtMs === undefined ? {} : { expiresAt: authStatus.expiresAtMs },
   }
-  // Model billing facts ride the signed-in document so the card can show which
-  // models are free or on a promo, without touching the Models picker. The
-  // rate is normalized here (not in the card) so both halves agree on one
-  // display form; the card additionally localizes it.
-  const models = deps.models()
+  // The model catalog comes from upstream. If that fetch has never succeeded,
+  // the built-in roster must not be shown as if it were current — that is the
+  // complaint in issue #18 — so the document carries `modelsUnavailable` and
+  // the card renders a short notice instead of a stale checkbox list. A status
+  // read doubles as the retry point: success here fills the picker without a
+  // restart.
+  if (deps.modelsLoaded?.() === false) {
+    try {
+      await deps.refreshModels?.()
+    } catch {
+      // The document reports the state; a retry that fails again changes nothing.
+    }
+  }
+  const modelsAvailable = deps.modelsLoaded?.() !== false
+  const models = modelsAvailable ? deps.models() : []
+  if (!modelsAvailable) {
+    const unavailable: CodeBuddyWebStatus = { ...status, modelsUnavailable: true }
+    return withCredits(deps, creditsCache, unavailable)
+  }
   const modelsField: readonly CodeBuddyWebModelBadge[] = models
     .filter(model => model.billing?.free === true || (model.billing?.badges?.length ?? 0) > 0)
     .map(model => {
@@ -293,36 +388,59 @@ export async function codeBuddyWebStatus(
         ...rate === undefined ? {} : { credits: rate },
       }
     })
-  const statusWithModels: CodeBuddyWebStatus = modelsField.length > 0
+  const statusWithModels: SignedInStatus = modelsField.length > 0
     ? { ...status, models: modelsField }
     : status
   // The dock's catalog map rides the signed-in document too; an empty catalog
   // omits it rather than shipping two empty objects.
   const catalog = rateMapOf(models)
-  const statusWithRates: CodeBuddyWebStatus = catalog === undefined
+  const statusWithRates: SignedInStatus = catalog === undefined
     ? statusWithModels
     : { ...statusWithModels, catalog }
   // The checkbox list rides the same document, so opening the card needs one
   // round trip for account, credit, and the model selection together.
   const selection = selectionOf(models, deps.enabledModels?.(), deps.settingsWritable?.() ?? false)
-  const statusWithCatalog: CodeBuddyWebStatus = selection === undefined
+  const statusWithCatalog: SignedInStatus = selection === undefined
     ? statusWithRates
     : { ...statusWithRates, selection }
+  // Context lengths ride the same document: the card renders the upstream length
+  // it must not exceed, and the local caps actually narrowing it. A stored value
+  // above the upstream length is not in effect (see `downwardContextWindow`),
+  // so it is left out of `limits` rather than reported as applied.
+  const contextWindows = contextWindowsOf(models, deps.contextWindows?.(), deps.contextWindowOverrides?.())
+  const statusWithContexts: SignedInStatus = contextWindows === undefined
+    ? statusWithCatalog
+    : { ...statusWithCatalog, contextWindows }
+  return withCredits(deps, creditsCache, statusWithContexts)
+}
+
+/**
+ * Attach the live credit answer to a signed-in document.
+ *
+ * Kept separate from the models assembly so the "catalog never loaded" early
+ * return still shows the balance: credits come from a different upstream call
+ * and do not depend on the model roster.
+ */
+async function withCredits(
+  deps: CodeBuddyStatusRouteOptions,
+  creditsCache: { entry?: CreditsCacheEntry } | undefined,
+  document: SignedInStatus,
+): Promise<CodeBuddyWebStatus> {
   try {
     const credential = await deps.store.current()
     if (credential !== undefined) {
       const cached = creditsCache?.entry
       if (cached !== undefined && Date.now() - cached.at < CREDITS_CACHE_TTL_MS) {
-        return { ...statusWithCatalog, credits: cached.credits }
+        return { ...document, credits: cached.credits }
       }
       const credits = await deps.client.fetchCredits(credential)
       if (creditsCache !== undefined) creditsCache.entry = { at: Date.now(), credits }
-      return { ...statusWithCatalog, credits }
+      return { ...document, credits }
     }
   } catch (error: unknown) {
-    return { ...statusWithCatalog, creditsError: safeMessage(error) }
+    return { ...document, creditsError: safeMessage(error) }
   }
-  return statusWithCatalog
+  return document
 }
 
 /** Convert an AccountSummary to the web-facing shape. */
@@ -361,6 +479,7 @@ export async function withAccounts(
     // omits them and the client falls back to the same defaults the schema uses.
     if (preference === undefined && segments === undefined) return document
     const writable = deps.settingsWritable?.() ?? false
+    const autoCheckIn = deps.autoCheckIn?.()
     return {
       ...document,
       ...preference === undefined ? {} : { showDockOnOtherProviders: preference },
@@ -368,6 +487,8 @@ export async function withAccounts(
         deps.setShowDockOnOtherProviders !== undefined && writable,
       ...segments === undefined ? {} : { dockSegments: [...segments] },
       dockSegmentsWritable: deps.setDockSegments !== undefined && writable,
+      ...autoCheckIn === undefined ? {} : { autoCheckIn },
+      autoCheckInWritable: deps.setAutoCheckIn !== undefined && writable,
     }
   }
   status = withDockPreference(status)
@@ -683,6 +804,77 @@ export function codeBuddyDockPreferenceHandler(
 }
 
 /**
+ * The per-model context-cap write handler.
+ *
+ * Same gate as the other write routes: POST only, loopback Host, a loopback
+ * `Origin` when one is present, JSON content type. The stored number is a
+ * *narrowing* only — a value at or above what CodeBuddy declares is rejected
+ * with 400 rather than silently clamped, because the card's whole promise is
+ * that the number it shows is the number the harness uses. A catalog id the
+ * plugin does not serve is rejected too, so a stale card cannot write a cap
+ * nothing will ever read.
+ */
+export function codeBuddyContextWindowHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const write = deps.setContextWindow
+    if (write === undefined) {
+      json(res, 501, { error: 'context-window-not-writable' })
+      return
+    }
+    let parsed: CodeBuddyContextWindowRequest | undefined
+    try {
+      const body: unknown = JSON.parse(await readBody(req))
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) throw new Error('not an object')
+      const record = body as { model?: unknown; contextWindow?: unknown }
+      const model = record.model
+      if (typeof model !== 'string' || model === '') throw new Error('model must be a non-empty string')
+      const window = record.contextWindow
+      // `null` clears the cap; anything else must be a positive integer.
+      if (window !== null && !(typeof window === 'number' && Number.isSafeInteger(window) && window > 0)) {
+        throw new Error('contextWindow must be a positive integer or null')
+      }
+      parsed = { model, contextWindow: window as number | null }
+    } catch {
+      json(res, 400, { error: 'expected {"model": string, "contextWindow": positive integer | null}' })
+      return
+    }
+    try {
+      const model = deps.models().find(entry => entry.id === parsed.model)
+      if (model === undefined) {
+        json(res, 404, { error: 'model-not-served' })
+        return
+      }
+      if (parsed.contextWindow !== null) {
+        const upstream = model.contextWindow
+        // Widen requests are refused, never clamped: the upstream route cannot
+        // accept them, and quietly storing a different number would misreport
+        // what the compaction thresholds run on.
+        if (!Number.isSafeInteger(upstream) || upstream <= 0 || parsed.contextWindow >= upstream) {
+          json(res, 400, {
+            error: `contextWindow must be below the upstream length (${String(upstream)})`,
+            upstreamContextWindow: upstream,
+          })
+          return
+        }
+      }
+      const limits = await write(parsed.model, parsed.contextWindow)
+      // Echo the caps as persisted, so the card re-seeds from the Host instead
+      // of trusting its own optimistic state.
+      json(res, 200, { model: parsed.model, contextWindow: parsed.contextWindow, limits })
+    } catch (error: unknown) {
+      json(res, 500, { error: safeMessage(error) })
+    }
+  }
+}
+
+/**
  * The daily check-in write handler.
  *
  * Same strict gate as the enabled-model write: POST only, loopback Host, a
@@ -775,6 +967,16 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       path: CODEBUDDY_ENTRY_SWITCHES_PATH,
       handler: codeBuddyEntrySwitchesHandler(deps),
     })
+    const disposeContextWindow = ctx.webServer.register({
+      kind: 'exact',
+      path: CODEBUDDY_CONTEXT_WINDOW_PATH,
+      handler: codeBuddyContextWindowHandler(deps),
+    })
+    const disposeAutoCheckIn = ctx.webServer.register({
+      kind: 'exact',
+      path: CODEBUDDY_AUTO_CHECK_IN_PATH,
+      handler: codeBuddyAutoCheckInHandler(deps),
+    })
     const disposeCheckIn = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_CHECKIN_PATH,
@@ -815,6 +1017,8 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       disposeModels()
       disposeDockPreference()
       disposeEntrySwitches()
+      disposeContextWindow()
+      disposeAutoCheckIn()
       disposeCheckIn()
       disposeLoginStart()
       disposeLoginPoll()
@@ -906,6 +1110,85 @@ function codeBuddyEntrySwitchesHandler(
     json(res, 200, { ...DEFAULT_ENTRY_SWITCHES, ...read(), settingsWritable: true })
   }
 }
+
+/**
+ * Local `HH:mm` wall-clock time, 00:00 through 23:59. The scheduler compares
+ * against the host's own clock, so no timezone is stored or accepted.
+ */
+const AUTO_CHECK_IN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** The 400 answer for a malformed auto-check-in body. */
+const EXPECTED_AUTO_CHECK_IN =
+  'expected {"enabled"?: boolean, "time"?: "HH:mm"}'
+
+/**
+ * The daily auto-check-in preference route.
+ *
+ * Reads and writes the preference the host scheduler uses; the card's settings
+ * tab sends one optional field at a time so a time edit never toggles the
+ * switch, and a toggle never resets the time. The stored value lives in the
+ * plugin's settings section, so it survives a restart and stays editable
+ * outside the card.
+ */
+function codeBuddyAutoCheckInHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const read = deps.autoCheckIn
+    const write = deps.setAutoCheckIn
+    if (read === undefined || write === undefined) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const record = body as Record<string, unknown>
+    const patch: CodeBuddyAutoCheckInPatch = {}
+    let touched = 0
+    if (record['enabled'] !== undefined) {
+      if (typeof record['enabled'] !== 'boolean') {
+        json(res, 400, { error: 'enabled must be a boolean' })
+        return
+      }
+      patch.enabled = record['enabled']
+      touched += 1
+    }
+    if (record['time'] !== undefined) {
+      const time = record['time']
+      if (typeof time !== 'string' || !AUTO_CHECK_IN_TIME.test(time)) {
+        json(res, 400, { error: 'time must be "HH:mm" between 00:00 and 23:59' })
+        return
+      }
+      patch.time = time
+      touched += 1
+    }
+    if (touched === 0) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const ok = await write(patch)
+    if (!ok) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    json(res, 200, { ...read(), settingsWritable: true })
+  }
+}
+
 
 /**
  * Check loopback Host + Origin + JSON content type for a mutating POST.

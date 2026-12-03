@@ -453,9 +453,10 @@ function formatTime(ms: number): string {
 }
 
 /** The account grid: a "sign in" button plus one card per stored account. */
-export function AccountCards({ accounts, onChanged, t }: {
+export function AccountCards({ accounts, onChanged, footer, t }: {
   accounts: readonly CodeBuddyWebAccount[]
   onChanged: () => void
+  footer?: React.ReactNode
   t: AccountCardInjected['t']
 }): React.ReactNode {
   const [loginState, setLoginState] = useState<{ phase: 'idle' } | { phase: 'starting' } | { phase: 'polling'; authUrl: string; state: string } | { phase: 'done'; error?: string }>({ phase: 'idle' })
@@ -587,33 +588,28 @@ export function AccountCards({ accounts, onChanged, t }: {
 
   return (
     <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <p className={css.bodyText} style={{ margin: 0 }}>{t('accountPanelHint')}</p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={css.refresh}
-            onClick={() => {
-              setImportOpen(open => !open)
-              setImportState({ phase: 'idle' })
-            }}
-          >
-            {t('accountImportOpen')}
+      {loginState.phase === 'polling' ? (
+        <p className={css.bodyText} style={{ marginTop: 6 }}>
+          {t('accountLoginPolling')}{' '}
+          <button type="button" className={css.refresh} style={{ padding: '2px 8px' }} onClick={() => { window.open(loginState.authUrl, '_blank', 'noopener') }}>
+            {t('accountLoginOpen')}
           </button>
-          <button
-            type="button"
-            className={css.choiceSave}
-            disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
-            onClick={() => { void startLogin() }}
-          >
-            {loginState.phase === 'starting'
-              ? t('accountLoginStarting')
-              : loginState.phase === 'polling'
-                ? t('accountLoginPolling')
-                : t('accountCardAdd')}
-          </button>
+        </p>
+      ) : null}
+      {loginState.phase === 'done' && loginState.error !== undefined ? (
+        <p className={css.bodyError} style={{ marginTop: 6 }}>{loginState.error}</p>
+      ) : null}
+      {accounts.length === 0 ? (
+        <div style={{ marginTop: 12, padding: '20px 12px', textAlign: 'center', borderRadius: 12, border: '0.5px dashed var(--dsw-alias-border-l3)', fontSize: 13, color: 'var(--dsw-alias-label-tertiary)' }}>
+          {t('accountCardNoAccounts')}
         </div>
-      </div>
+      ) : (
+        <div className={css.accountGrid}>
+          {accounts.map(account => (
+            <AccountCard key={account.id} account={account} onChanged={onChanged} t={t} />
+          ))}
+        </div>
+      )}
       {importOpen ? (
         <div
           className={css.bodyBlock}
@@ -719,28 +715,33 @@ export function AccountCards({ accounts, onChanged, t }: {
           <p className={css.bodyText} style={{ marginTop: 6, opacity: 0.75 }}>{t('accountImportStoredNote')}</p>
         </div>
       ) : null}
-      {loginState.phase === 'polling' ? (
-        <p className={css.bodyText} style={{ marginTop: 6 }}>
-          {t('accountLoginPolling')}{' '}
-          <button type="button" className={css.refresh} style={{ padding: '2px 8px' }} onClick={() => { window.open(loginState.authUrl, '_blank', 'noopener') }}>
-            {t('accountLoginOpen')}
+      <div className={css.fabRow} style={{ marginTop: 12 }}>
+        <span className={css.fabActions}>
+          <button
+            type="button"
+            className={css.fabAction}
+            onClick={() => {
+              setImportOpen(open => !open)
+              setImportState({ phase: 'idle' })
+            }}
+          >
+            {t('accountImportOpen')}
           </button>
-        </p>
-      ) : null}
-      {loginState.phase === 'done' && loginState.error !== undefined ? (
-        <p className={css.bodyError} style={{ marginTop: 6 }}>{loginState.error}</p>
-      ) : null}
-      {accounts.length === 0 ? (
-        <div style={{ marginTop: 12, padding: '20px 12px', textAlign: 'center', borderRadius: 12, border: '0.5px dashed var(--dsw-alias-border-l3)', fontSize: 13, color: 'var(--dsw-alias-label-tertiary)' }}>
-          {t('accountCardNoAccounts')}
-        </div>
-      ) : (
-        <div className={css.accountGrid}>
-          {accounts.map(account => (
-            <AccountCard key={account.id} account={account} onChanged={onChanged} t={t} />
-          ))}
-        </div>
-      )}
+          <button
+            type="button"
+            className={css.fabAction}
+            disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
+            onClick={() => { void startLogin() }}
+          >
+            {loginState.phase === 'starting'
+              ? t('accountLoginStarting')
+              : loginState.phase === 'polling'
+                ? t('accountLoginPolling')
+                : t('accountCardAdd')}
+          </button>
+        </span>
+        {footer === undefined ? null : <span className={css.fabSlot}>{footer}</span>}
+      </div>
     </div>
   )
 }

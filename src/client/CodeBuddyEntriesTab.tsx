@@ -82,8 +82,9 @@ export function CodeBuddyEntriesTab({ t }: { t: CodeBuddyPluginCardInjected['t']
   }
 
   return (
-    <div className={css.entries}>
-      <p className={css.entriesIntro}>{t('entriesIntro')}</p>
+    <div className={css.settingsSection}>
+      <h3 className={css.sectionTitle}>{t('entriesHeading')}</h3>
+      <p className={css.sectionCaption}>{t('entriesIntro')}</p>
       <ul className={css.entriesList}>
         {ROWS.map((row) => {
           const checked = state[row.key]
@@ -111,7 +112,6 @@ export function CodeBuddyEntriesTab({ t }: { t: CodeBuddyPluginCardInjected['t']
       </ul>
       {error === undefined ? null : <p className={css.entriesError}>{t('entriesFailed')}{error}</p>}
       {saved ? <p className={css.entriesSaved}>{t('entriesSaved')}</p> : null}
-      <p className={css.entriesNote}>{t('entriesReloadNote')}</p>
     </div>
   )
 }

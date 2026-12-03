@@ -17,14 +17,18 @@ import { describe, expect, it } from 'vitest'
  */
 const bundlePath = fileURLToPath(new URL('../lib/client.js', import.meta.url))
 
-let bundle: string | undefined
+let loaded: string | undefined
 try {
-  bundle = readFileSync(bundlePath, 'utf8')
+  loaded = readFileSync(bundlePath, 'utf8')
 } catch {
-  bundle = undefined
+  loaded = undefined
 }
 
-const maybe = bundle === undefined ? describe.skip : describe
+const maybe = loaded === undefined ? describe.skip : describe
+
+// Narrow once: the suite is skipped when the bundle is missing, so every body
+// below reads it as the `string` it already is.
+const bundle = loaded ?? ''
 
 maybe('built client bundle slot + icon contract', () => {
   it('no longer registers the retired settings.plugins.tab (#14)', () => {

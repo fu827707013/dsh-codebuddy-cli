@@ -22,6 +22,7 @@
 import { CodeBuddyConfigBody } from './CodeBuddyPluginCard.tsx'
 import type { CodeBuddyPluginCardInjected } from './CodeBuddyPluginCard.tsx'
 import css from './CodeBuddyPluginCard.module.css'
+import { OverlayScroll } from './OverlayScroll.tsx'
 
 /** Injected face of the `main` panel entry registered in `index.tsx`. */
 export interface CodeBuddyPanelInjected {
@@ -46,7 +47,7 @@ export interface CodeBuddyPanelInjected {
 export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
   if (t === undefined) throw new Error('CodeBuddy panel requires its translation function')
   return (
-    <div className={css.panel}>
+    <OverlayScroll className={css.panel}>
       <div className={css.panelMasthead}>
         {close === undefined ? null : (
           <button
@@ -64,7 +65,7 @@ export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
         <h2 className={css.panelTitle}>{t('title')}</h2>
       </div>
       <CodeBuddyConfigBody t={t} />
-    </div>
+    </OverlayScroll>
   )
 }
 
@@ -78,9 +79,9 @@ export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
 export function CodeBuddySettingsPage({ t }: Partial<CodeBuddyPanelInjected>) {
   if (t === undefined) throw new Error('CodeBuddy settings page requires its translation function')
   return (
-    <div className={css.panel}>
+    <OverlayScroll className={css.panel}>
       <CodeBuddyConfigBody t={t} />
-    </div>
+    </OverlayScroll>
   )
 }
 

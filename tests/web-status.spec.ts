@@ -1001,3 +1001,67 @@ describe('credit-statistics route', () => {
     expect(response.status).toBe(403)
   })
 })
+
+describe('stale selections and config-fixed context lengths', () => {
+  const MODELS = [
+    { id: 'glm-5.3', name: 'GLM-5.3', contextWindow: 1_000_000, maxTokens: 1, supportsImages: false, billing: { credits: 'x0.79', free: false } },
+    { id: 'hy3', name: 'Hy3', contextWindow: 900_000, maxTokens: 1, supportsImages: false, billing: { credits: 'x0.00', free: true } },
+  ]
+
+  function deps(options: {
+    enabledModels?: readonly string[] | undefined
+    caps?: Record<string, number>
+    overrides?: Record<string, number> | undefined
+  }): CodeBuddyStatusRouteOptions {
+    return {
+      store: {
+        status: async () => ({ state: 'signed-in' as const }),
+        current: async () => ({
+          accessToken: 'at', refreshToken: 'rt', expiresAtMs: Date.now() + 3_600_000,
+          domain: 'www.codebuddy.cn', uid: 'u', source: 'dsh',
+        }),
+      } as unknown as CodeBuddyCredentialStore,
+      client: { fetchCredits: async () => ({ total: 0, accounts: [] }) },
+      models: () => [...MODELS],
+      enabledModels: () => options.enabledModels,
+      setEnabledModels: async () => true,
+      contextWindows: () => options.caps,
+      contextWindowOverrides: () => options.overrides,
+    }
+  }
+
+  it('reports saved ids the catalog no longer carries instead of silently re-opening everything', async () => {
+    const document = await codeBuddyWebStatus(deps({ enabledModels: ['hy4std', 'deepseek-v4.1-flash', 'kimi-k3.1-pro'] }))
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.selection?.staleModels).toEqual(['hy4std', 'deepseek-v4.1-flash', 'kimi-k3.1-pro'])
+    // The long-standing "nothing usable left" relaxation stays in place: the
+    // picker must not end up empty, it just has to say why.
+    expect(document.selection?.restricted).toBe(false)
+  })
+
+  it('keeps the stale ids visible next to a still-usable selection', async () => {
+    const document = await codeBuddyWebStatus(deps({ enabledModels: ['glm-5.3', 'retired-model'] }))
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.selection?.staleModels).toEqual(['retired-model'])
+    expect(document.selection?.restricted).toBe(true)
+  })
+
+  it('omits the field when every stored id still exists', async () => {
+    const document = await codeBuddyWebStatus(deps({ enabledModels: ['glm-5.3'] }))
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.selection?.staleModels).toBeUndefined()
+  })
+
+  it('marks config-fixed caps so the card can show them read-only', async () => {
+    const document = await codeBuddyWebStatus(deps({
+      caps: { 'glm-5.3': 200_000 },
+      overrides: { 'glm-5.3': 400_000, hy3: 1_000_000 },
+    }))
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    // The config wins over the file; a value at/above the catalog length is
+    // ignored by the downward-only rule and therefore not advertised.
+    expect(document.contextWindows?.limits['glm-5.3']).toBe(400_000)
+    expect(document.contextWindows?.overrides).toEqual({ 'glm-5.3': 400_000 })
+    expect(document.contextWindows?.limits.hy3).toBeUndefined()
+  })
+})
