@@ -90,12 +90,125 @@
   margin: 12px 0 0;
 }
 
+/* The status row + tab strip stay pinned while a tab's panel scrolls.
+   Sticky needs a scrolling ancestor without `overflow: hidden`; the card body
+   and the settings page's `.panel` both qualify. The negative side margins
+   bleed the bar to the card edges so scrolling content cannot peek beside it,
+   and the matching padding keeps the insets identical to the card body. The
+   surface token is the open card's own layer, so the bar is seamless inside
+   the card and reads as a raised strip on the settings page. */
+.stickyHead {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  margin: 0 -16px;
+  padding: 0 16px 12px;
+  background: var(--dsw-alias-bg-layer-2);
+  border-radius: 0 0 4px 4px;
+}
+
+/* Status line left, refresh capsule right — never wrapping: the button keeps
+   one seat while the nickname and the token line change length or disappear. */
 .bodyRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 12px;
+  min-width: 0;
+}
+
+.bodyActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+
+/* The only scrolling surface in the card. Bounding the height here is what
+   makes the head above truly fixed: with the page as the scroller the strip
+   could still shift by a pixel while it pinned, and every tab change resized
+   the card under the reader's cursor. `scrollbar-gutter` reserves the rail so
+   the panel never jumps sideways when it grows tall enough to scroll. */
+.panels {
+  margin-top: 10px;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+/* The full-page panel scrolls itself (.panel), so the card body must not add a
+   second rail there — the reader would face two scrollbars. The head still
+   pins exactly, because .panel is a real scroll container. */
+.panel .panels {
+  max-height: none;
+  overflow: visible;
+  scrollbar-gutter: auto;
+}
+
+/* —— Floating "check in all" action (accounts tab) ——
+   CodeBuddy pays one daily check-in per account, so the batch action belongs
+   at the end of the account list rather than in the head: it is a follow-up to
+   scanning the list, and it must stay reachable while that list scrolls. */
+.fabRow {
+  position: sticky;
+  bottom: 6px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  pointer-events: none;
+}
+
+.fabNote {
+  pointer-events: auto;
+  max-width: 70%;
+  padding: 5px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 999px;
+  background: var(--dsw-alias-bg-layer-2);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.fab {
+  pointer-events: auto;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .32);
+}
+
+.fab:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.fab:disabled {
+  cursor: default;
+  opacity: .55;
+  box-shadow: none;
+}
+
+.fab:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 2px;
 }
 
 .bodyText {
@@ -204,33 +317,55 @@
   background: var(--dsw-alias-brand-primary);
 }
 
-/* —— Enabled-model selection ——
-   A checkbox list over the live catalog. The rows are dense on purpose: the
-   roster runs to 15+ models, and the point of the control is to see the whole
-   list at once while deciding what to hide. */
-
-.choiceList {
+/* Model selection is a tile grid, four per row: the roster runs to 15+ models,
+   and stacked rows made the tab several screens tall for no gain. Tiles follow
+   the account cards' shape — one bordered surface each — so a checkbox with a
+   name and a rate reads as a card you tick, not a table row. */
+.modelGrid {
   margin: 8px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Narrow bodies (the settings column on a small window) fall back to two. */
+@media (max-width: 640px) {
+  .modelGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .choiceRow {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  margin: 0 -6px;
-  border-radius: 8px;
-  cursor: pointer;
+  flex-direction: column;
+  gap: 2px;
+  align-items: stretch;
+  padding: 8px 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-3);
+  cursor: default;
+  min-width: 0;
   font-size: 13px;
-  line-height: 20px;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
+  transition: border-color .16s, background .16s;
 }
 
 .choiceRow:hover {
-  background: var(--dsw-alias-bg-layer-3);
+  border-color: var(--dsw-alias-label-dimmed);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+/* The tappable head: the checkbox and its name share one label, so the rate
+   line and the cap field below can hold their own controls without forwarding
+   a click to the checkbox. */
+.choiceHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
 }
 
 .choiceRowDisabled {
@@ -239,19 +374,20 @@
 }
 
 .choiceRowDisabled:hover {
-  background: none;
+  border-color: var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-3);
 }
 
 .choiceBox {
   flex: none;
-  margin: 0;
+  margin: 2px 0 0;
   width: 14px;
   height: 14px;
   accent-color: var(--dsw-alias-brand-primary);
 }
 
 .choiceName {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -259,12 +395,15 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* Badges sit under the name so the tile keeps a fixed four-per-row width
+   instead of growing sideways with every rate tag. */
 .choiceMeta {
-  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+  margin-left: 22px;
+  min-width: 0;
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -326,7 +465,7 @@
 .tabBar {
   display: flex;
   gap: 2px;
-  margin: 0 0 12px;
+  margin: 12px 0 0;
   padding-bottom: 1px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   overflow-x: auto;
@@ -1122,4 +1261,78 @@
   color: var(--dsw-alias-label-secondary, #666);
   background: var(--dsw-alias-bg-l2, rgba(0, 0, 0, 0.06));
   vertical-align: 1px;
+}
+
+/* —— 上下文长度 ——
+   一行一个模型：上游长度是只读上限，输入框里存的是本地更小的值。输入框宽度
+   固定，避免长模型名把整行挤成两行；按钮复用上方胶囊的视觉语言。 */
+.contextInput {
+  flex: none;
+  width: 88px;
+  padding: 3px 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: right;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-l1, rgba(0, 0, 0, 0.03));
+  border: 1px solid var(--dsw-alias-line-1, rgba(0, 0, 0, 0.12));
+  border-radius: 6px;
+}
+
+.contextInput:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: 1px;
+}
+
+.contextInput:disabled {
+  opacity: 0.5;
+}
+
+/* The cap inside a tile: compact, indented to the name, so the tile reads
+   name → rate → cap without a second list below the grid. */
+.contextField {
+  flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 22px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.contextFieldLabel {
+  flex: none;
+}
+
+.contextInputTile {
+  width: 76px;
+  padding: 1px 6px;
+}
+
+.contextFieldSaved {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.contextFieldError {
+  color: var(--dsw-alias-label-error);
+  cursor: help;
+}
+
+.contextReset {
+  appearance: none;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.contextReset:hover {
+  color: var(--dsw-alias-label-primary);
 }

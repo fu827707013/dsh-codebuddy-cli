@@ -668,6 +668,14 @@ interface CodeBuddyAdapterOptions {
    * picker read without re-registering the provider.
    */
   enabledModels?: () => readonly string[] | undefined;
+  /**
+   * Read the user's per-model local context caps at call time, keyed by model id.
+   * Read live for the same reason as {@link enabledModels}: a cap edited in the
+   * card applies to the next picker read. See {@link downwardContextWindow} —
+   * a cap only ever narrows a model, and it only moves the harness's own
+   * compaction thresholds.
+   */
+  contextWindows?: () => Readonly<Record<string, number>> | undefined;
   /** Resolve the durable attachment service at request time, when present. */
   resolveAttachments?: () => AttachmentStore | undefined;
 }
@@ -683,6 +691,73 @@ interface CodeBuddyAdapter {
  * ephemeral port applies from the first snapshot after startup.
  */
 declare function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBuddyAdapter;
+//#endregion
+//#region src/context-window-store.d.ts
+/**
+ * Per-model local context caps for the CodeBuddy route.
+ *
+ * These values are *narrowings*, never widenings: CodeBuddy declares the context
+ * length its route accepts, and the plugin may only advertise something smaller
+ * to the harness. The harness derives its compaction thresholds from the length
+ * it sees as `contextWindow`, so a cap changes the point at which the harness
+ * compacts a conversation — it changes nothing about what the upstream accepts
+ * (requests still traverse CodeBuddy at their full size).
+ *
+ * Lifetime and storage:
+ *
+ * - Loaded once at startup so the first picker read after a restart already
+ *   carries the caps.
+ * - `get()` is synchronous and answers from memory: the adapter's `buildModels`
+ *   runs on every `getModels()` call (the picker and the compaction path both go
+ *   through it), so the read must not wait on the filesystem.
+ * - `set()` writes under the shared lock and only then swaps the in-memory map,
+ *   so a failed write can never leave the process advertising a cap it did not
+ *   persist.
+ *
+ * The file lives beside the account store under `$DSH_HOME` rather than in the
+ * plugin's settings section: the schema there has no array-of-object field that
+ * could carry per-model entries without exposing them to the generated form.
+ *
+ * @module dsh-codebuddy-cli/context-window-store
+ */
+/** Basename of the caps document inside the Harness home. */
+declare const CODEBUDDY_CONTEXT_WINDOWS_FILENAME = "codebuddy-context-windows.json";
+/** Stored caps, keyed by model id. */
+type Caps = Record<string, number>;
+/** Path of the caps document. */
+declare function codebuddyContextWindowsPath(): string;
+/**
+ * The caps store.
+ *
+ * One instance per plugin apply; the path is injectable so tests can point at a
+ * temporary directory instead of the real `$DSH_HOME`.
+ */
+declare class CodeBuddyContextWindowStore {
+  private readonly path;
+  private caps;
+  constructor(path?: string);
+  /** Current caps, in memory. Synchronous by design; see the module comment. */
+  get(): Readonly<Caps>;
+  /**
+   * Load the document once. A missing file is the normal first run and yields an
+   * empty set; a damaged one is reported the same way (every entry is dropped),
+   * because refusing to start over a display preference would trade a visible
+   * feature for a crash.
+   */
+  load(): Promise<void>;
+  /**
+   * Persist one model's cap, or drop it with `null`.
+   *
+   * The write re-reads the document under the lock and merges into it, so a
+   * concurrent process (or an edit made while the process was running) keeps its
+   * entries. The in-memory map is replaced only after the write lands.
+   *
+   * @param model - model id the cap applies to.
+   * @param window - tokens, or `null` to advertise the upstream length again.
+   * @returns the caps now in effect.
+   */
+  set(model: string, window: number | null): Promise<Readonly<Caps>>;
+}
 //#endregion
 //#region src/host-heartbeat.d.ts
 /**
@@ -857,4 +932,4 @@ declare const Config: z<Config>;
  */
 declare function apply(ctx: Context, rawConfig: Config): void;
 //#endregion
-export { CODEBUDDY_AUTH_FILENAME, CODEBUDDY_AUTH_FILE_ENV, CODEBUDDY_HOST_HEARTBEAT_FILENAME, CODEBUDDY_IDE_NAME, CODEBUDDY_IDE_TYPE, CODEBUDDY_PROVIDER, CODEBUDDY_SETTINGS_NS, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, CODEBUDDY_UNKNOWN_VERSION, type CodeBuddyAdapter, type CodeBuddyAuthStatus, CodeBuddyCatalog, type CodeBuddyChatResult, type CodeBuddyClientIdentity, type CodeBuddyCredential, CodeBuddyCredentialStore, type CodeBuddyCreditAccount, type CodeBuddyCredits, type CodeBuddyEffort, type CodeBuddyHostHeartbeat, type CodeBuddyModelBilling, type CodeBuddyModelInfo, type CodeBuddyModelReasoning, type CodeBuddyRefreshOutcome, type CodeBuddyShim, CodeBuddyUpstreamClient, type CodeBuddyUpstreamModel, type CodeBuddyUsageDaily, type CodeBuddyUsageRow, type CodeBuddyUsageStats, Config, DEFAULT_DOCK_SEGMENTS, DOCK_SEGMENTS, DockSegment, FALLBACK_CODEBUDDY_MODELS, type UpstreamErrorKind, apply, classifyUpstreamError, clearHostHeartbeat, clientIdentityHeaders, codebuddyHostHeartbeatPath, codebuddyOwnAuthPath, createCodeBuddyAdapter, createCodeBuddyShim, defaultAuthDir, defaultAuthDirCandidates, filterEnabledModels, inject, isHeartbeatProcessAlive, name, normalizeCredits, parseCodeBuddyAuth, prepareChatBody, processStartTimeMs, readHostHeartbeat, regionOf, resolveClientIdentity, resolveCodeBuddyCliVersion, userAgentFor };
+export { CODEBUDDY_AUTH_FILENAME, CODEBUDDY_AUTH_FILE_ENV, CODEBUDDY_CONTEXT_WINDOWS_FILENAME, CODEBUDDY_HOST_HEARTBEAT_FILENAME, CODEBUDDY_IDE_NAME, CODEBUDDY_IDE_TYPE, CODEBUDDY_PROVIDER, CODEBUDDY_SETTINGS_NS, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, CODEBUDDY_UNKNOWN_VERSION, type CodeBuddyAdapter, type CodeBuddyAuthStatus, CodeBuddyCatalog, type CodeBuddyChatResult, type CodeBuddyClientIdentity, CodeBuddyContextWindowStore, type CodeBuddyCredential, CodeBuddyCredentialStore, type CodeBuddyCreditAccount, type CodeBuddyCredits, type CodeBuddyEffort, type CodeBuddyHostHeartbeat, type CodeBuddyModelBilling, type CodeBuddyModelInfo, type CodeBuddyModelReasoning, type CodeBuddyRefreshOutcome, type CodeBuddyShim, CodeBuddyUpstreamClient, type CodeBuddyUpstreamModel, type CodeBuddyUsageDaily, type CodeBuddyUsageRow, type CodeBuddyUsageStats, Config, DEFAULT_DOCK_SEGMENTS, DOCK_SEGMENTS, DockSegment, FALLBACK_CODEBUDDY_MODELS, type UpstreamErrorKind, apply, classifyUpstreamError, clearHostHeartbeat, clientIdentityHeaders, codebuddyContextWindowsPath, codebuddyHostHeartbeatPath, codebuddyOwnAuthPath, createCodeBuddyAdapter, createCodeBuddyShim, defaultAuthDir, defaultAuthDirCandidates, filterEnabledModels, inject, isHeartbeatProcessAlive, name, normalizeCredits, parseCodeBuddyAuth, prepareChatBody, processStartTimeMs, readHostHeartbeat, regionOf, resolveClientIdentity, resolveCodeBuddyCliVersion, userAgentFor };

@@ -11,14 +11,20 @@ import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import {
+  CODEBUDDY_CHECKIN_PATH,
+  CODEBUDDY_CONTEXT_WINDOW_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_DOCK_SEGMENTS,
   CODEBUDDY_MODELS_PATH,
   CODEBUDDY_STATUS_PATH,
 } from '../status-paths.ts'
 import type {
+  CodeBuddyCheckInOutcome,
   CodeBuddyDockSegment,
+  CodeBuddyWebAccount,
+  CodeBuddyWebContextWindows,
   CodeBuddyWebModelBadge,
+  CodeBuddyWebModelChoice,
   CodeBuddyWebModelSelection,
   CodeBuddyWebStatus,
 } from '../status-paths.ts'
@@ -27,7 +33,7 @@ import { DEFAULT_DOCK_SEGMENTS } from './credit-line.ts'
 import css from './CodeBuddyPluginCard.module.css'
 import { AccountCards } from './AccountCard.tsx'
 import { CodeBuddyEntriesTab } from './CodeBuddyEntriesTab.tsx'
-import { CreditStatsPanel, AccountFilterMenu } from './CreditStatsPanel.tsx'
+import { CreditStatsPanel } from './CreditStatsPanel.tsx'
 
 /** Localized copy injected by the browser-plugin registration. */
 export interface CodeBuddyPluginCardInjected {
@@ -72,37 +78,107 @@ function formatNumber(value: number): string {
   return new Intl.NumberFormat(undefined).format(value)
 }
 
-function progressFillStyle(percent: number): CSSProperties {
-  return { width: `${Math.max(0, Math.min(100, percent))}%` }
+/**
+ * Compact token count for the context-length row ("1M", "200K", "168K").
+ *
+ * The exact number stays reachable through the input's `title`, so this is a
+ * glanceable label rather than a rounded replacement of the value.
+ */
+function tokenLabel(value: number): string {
+  const millions = value / 1_000_000
+  if (millions >= 1) return `${Number.isInteger(millions) ? String(millions) : millions.toFixed(1)}M`
+  const thousands = value / 1_000
+  if (thousands >= 1) return `${Number.isInteger(thousands) ? String(thousands) : thousands.toFixed(1)}K`
+  return String(value)
 }
 
-/** One billing package as a labeled progress bar. */
-function CreditBar({ label, remain, size, t }: {
-  label: string
-  remain: number
-  size: number
+/**
+ * The accounts panel's floating "check in all" button.
+ *
+ * CodeBuddy grants one daily check-in per account, and each account card already
+ * carries its own button for the same action. This is the batch form: it walks
+ * every account that has not checked in today, posts the plugin's check-in route
+ * for each (a targeted body, so one account never stands in for another), and
+ * reports a compact tally. It sticks to the panel's bottom-right corner so the
+ * action stays reachable while the account list scrolls beneath it.
+ */
+function CheckInAllFab({ accounts, onChanged, t }: {
+  accounts: readonly CodeBuddyWebAccount[]
+  onChanged: () => void
   t: CodeBuddyPluginCardInjected['t']
 }): React.ReactNode {
-  const detail = size > 0 ? t('exactRemaining', { remain: formatNumber(remain), size: formatNumber(size) }) : t('creditPackageUnknownSize', { remain: formatNumber(remain) })
-  const percent = size > 0 ? (remain / size) * 100 : 100
-  const display = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 }).format(percent)
+  const [running, setRunning] = useState(false)
+  const [note, setNote] = useState<string | undefined>(undefined)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+
+  if (accounts.length === 0) return null
+  const pending = accounts.filter(account => account.checkedInToday !== true)
+
+  const run = async (): Promise<void> => {
+    if (running || pending.length === 0) return
+    setRunning(true)
+    setNote(undefined)
+    let ok = 0
+    let already = 0
+    let failed = 0
+    // Sequential on purpose: the route records each account's result in the store
+    // it shares with the per-account button, so a burst of parallel writes buys
+    // nothing and only makes a partial failure harder to report honestly.
+    for (const account of pending) {
+      try {
+        const response = await fetch(CODEBUDDY_CHECKIN_PATH, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ id: account.id }),
+        })
+        if (!response.ok) {
+          failed += 1
+          continue
+        }
+        const body: unknown = await response.json().catch(() => undefined)
+        const status = (body as CodeBuddyCheckInOutcome | undefined)?.status
+        if (status === 'ok') ok += 1
+        else if (status === 'already') already += 1
+        else failed += 1
+      } catch {
+        failed += 1
+      }
+    }
+    if (mounted.current) {
+      setRunning(false)
+      setNote(t('checkInAllSummary', {
+        ok: String(ok),
+        already: String(already),
+        failed: String(failed),
+      }))
+    }
+    onChanged()
+  }
+
+  const label = running
+    ? t('checkingIn')
+    : pending.length === 0 ? t('checkInAllDone') : t('checkInAll')
   return (
-    <div>
-      <div className={css.quotaLabel}>
-        <span>{label}</span>
-        <span>{t('percentRemaining', { percent: display })}</span>
-      </div>
-      <div
-        className={css.progressTrack}
-        role="progressbar"
+    <div className={css.fabRow}>
+      {note === undefined ? null : <span className={css.fabNote}>{note}</span>}
+      <button
+        type="button"
+        className={css.fab}
+        disabled={running || pending.length === 0}
+        onClick={() => { void run() }}
         aria-label={label}
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent}
+        title={label}
       >
-        <div className={css.progressFill} style={progressFillStyle(percent)} />
-      </div>
-      <p className={css.bodyText}>{detail}</p>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
+          <path d="M3 8.5 6 11.5 13 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span>{label}</span>
+      </button>
     </div>
   )
 }
@@ -131,6 +207,125 @@ function ModelOfferRow({ model, t }: {
 }
 
 /**
+ * One model's context cap, rendered inside its tile.
+ *
+ * The upstream length is the ceiling and stays read-only: CodeBuddy rejects a
+ * request larger than what it declares, so advertising more would only make the
+ * harness size prompts for a window the route cannot serve. A smaller stored
+ * value narrows only the harness's own compaction threshold — the request still
+ * travels to the upstream as-is.
+ *
+ * Each field owns its own draft so the card's one-minute status poll cannot
+ * overwrite a half-typed number, and a landed write clears the draft so the
+ * polled document becomes the source again.
+ */
+function ContextLengthField({ model, contextWindows, writable, onSaved, t }: {
+  model: string
+  contextWindows: CodeBuddyWebContextWindows
+  /** Whether the Host can persist a write; false renders the input disabled. */
+  writable: boolean
+  /** Ask the card to re-read the status document after a landed write. */
+  onSaved?: (() => void) | undefined
+  t: CodeBuddyPluginCardInjected['t']
+}): React.ReactNode {
+  const upstream = contextWindows.upstream[model]
+  const limit = contextWindows.limits[model]
+  const [draft, setDraft] = useState<string | undefined>(undefined)
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+
+  if (upstream === undefined) return null
+  const value = draft ?? (limit === undefined ? '' : String(limit))
+  const disabled = !writable || busy
+
+  const save = async (raw: string): Promise<void> => {
+    const trimmed = raw.trim()
+    const target = trimmed === '' ? null : Number(trimmed)
+    if (target !== null && (!Number.isSafeInteger(target) || target <= 0 || target >= upstream)) {
+      setError(t('contextWindowInvalid', { value: tokenLabel(upstream) }))
+      return
+    }
+    setBusy(true)
+    setError(undefined)
+    setSaved(false)
+    try {
+      const response = await fetch(CODEBUDDY_CONTEXT_WINDOW_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ model, contextWindow: target }),
+      })
+      if (!response.ok) {
+        const detail: unknown = await response.json().catch(() => undefined)
+        const message = typeof (detail as { error?: unknown } | undefined)?.error === 'string'
+          ? (detail as { error: string }).error
+          : `HTTP ${String(response.status)}`
+        throw new Error(message)
+      }
+      setDraft(undefined)
+      setSaved(true)
+      onSaved?.()
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('requestFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <span className={css.contextField}>
+      <span className={css.contextFieldLabel}>{t('contextWindowFieldLabel')}</span>
+      <input
+        type="number"
+        className={cx(css.contextInput, css.contextInputTile)}
+        inputMode="numeric"
+        min={1}
+        max={upstream - 1}
+        step={1}
+        placeholder={tokenLabel(upstream)}
+        title={value === '' ? t('contextWindowUpstream', { value: formatNumber(upstream) }) : formatNumber(Number(value))}
+        value={value}
+        disabled={disabled}
+        onChange={event => {
+          setSaved(false)
+          setError(undefined)
+          setDraft(event.target.value)
+        }}
+        onBlur={() => {
+          // Leaving the tile with the stored value still in place is not an edit;
+          // only a touched draft triggers a write.
+          if (draft === undefined) return
+          void save(value)
+        }}
+        onKeyDown={event => {
+          if (event.key !== 'Enter') return
+          event.preventDefault()
+          if (draft === undefined) return
+          void save(value)
+        }}
+      />
+      {saved ? <span className={css.contextFieldSaved}>{t('contextWindowSaved')}</span> : null}
+      {error === undefined ? null : (
+        <span className={css.contextFieldError} title={error} role="alert">!</span>
+      )}
+      {limit === undefined ? null : (
+        <button
+          type="button"
+          className={css.contextReset}
+          disabled={disabled}
+          title={t('contextWindowReset')}
+          aria-label={t('contextWindowReset')}
+          onClick={() => { void save('') }}
+        >
+          ↺
+        </button>
+      )}
+    </span>
+  )
+}
+
+/**
  * The enabled-model checkbox list.
  *
  * The draft lives here rather than in the parent's status state because the
@@ -139,8 +334,10 @@ function ModelOfferRow({ model, t }: {
  * landed. The draft seeds from the Host's answer, survives polls, and is
  * re-seeded only when the user saves or the Host's own selection changes.
  */
-function ModelSelection({ selection, onSaved, t }: {
+function ModelSelection({ selection, contextWindows, onSaved, t }: {
   selection: CodeBuddyWebModelSelection
+  /** Per-model context caps, drawn inside each tile when the Host serves them. */
+  contextWindows?: CodeBuddyWebContextWindows | undefined
   /** Ask the card to re-read the status document after a landed write. */
   onSaved?: () => void
   t: CodeBuddyPluginCardInjected['t']
@@ -211,29 +408,46 @@ function ModelSelection({ selection, onSaved, t }: {
       <p className={css.bodyText} style={{ margin: 0 }}>
         {selection.restricted ? t('optionalModelsHint') : t('optionalModelsAllHint')}
       </p>
-      <div className={css.choiceList}>
+      <div className={css.modelGrid}>
         {selection.choices.map(choice => (
-          <label
+          <div
             key={choice.id}
             className={disabled ? cx(css.choiceRow, css.choiceRowDisabled) : cx(css.choiceRow)}
           >
-            <input
-              type="checkbox"
-              className={css.choiceBox}
-              checked={checked.has(choice.id)}
-              disabled={disabled}
-              onChange={() => { toggle(choice.id) }}
-            />
-            <span className={css.choiceName}>{choice.name}</span>
+            <label className={css.choiceHead} htmlFor={`codebuddy-model-${choice.id}`}>
+              <input
+                id={`codebuddy-model-${choice.id}`}
+                type="checkbox"
+                className={css.choiceBox}
+                checked={checked.has(choice.id)}
+                disabled={disabled}
+                onChange={() => { toggle(choice.id) }}
+              />
+              <span className={css.choiceName}>{choice.name}</span>
+            </label>
             <span className={css.choiceMeta}>
               {choice.badges?.map(badge => (
                 <span key={badge} className={css.badge}>{modelBadgeLabel(badge, t)}</span>
               ))}
               {choice.credits === undefined ? null : <span>{choice.credits}</span>}
             </span>
-          </label>
+            {contextWindows === undefined ? null : (
+              <ContextLengthField
+                model={choice.id}
+                contextWindows={contextWindows}
+                writable={selection.writable}
+                onSaved={onSaved}
+                t={t}
+              />
+            )}
+          </div>
         ))}
       </div>
+      {contextWindows === undefined ? null : (
+        <p className={css.bodyText} style={{ margin: 0 }}>
+          {selection.writable ? t('contextWindowHint') : t('contextWindowReadOnly')}
+        </p>
+      )}
       <div className={css.choiceActions}>
         <button
           type="button"
@@ -277,7 +491,7 @@ function ModelSelection({ selection, onSaved, t }: {
 }
 
 /** The horizontal tab names rendered in the card body. */
-type CardTab = 'accounts' | 'models' | 'stats' | 'remaining' | 'entries'
+type CardTab = 'accounts' | 'models' | 'stats' | 'entries'
 
 /**
  * The composer-line preference: whether the row shows on a foreign provider,
@@ -470,7 +684,6 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   const [tab, setTab] = useState<CardTab>('accounts')
   const [status, setStatus] = useState<CodeBuddyWebStatus>({ status: 'signed-out' })
   const [busy, setBusy] = useState(false)
-  const [remainingAccount, setRemainingAccount] = useState<string | null>(null)
   const mounted = useRef(true)
 
   useEffect(() => {
@@ -528,21 +741,12 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   const title = t('title')
   const accounts = 'accounts' in status && status.accounts !== undefined ? status.accounts : []
   const signedIn = status.status === 'signed-in'
-  // Remaining-credit tab: pick one account to inspect (defaults to the first).
-  const remainingOptions = accounts.map(account => ({ accountId: account.id, accountName: account.nickname ?? account.uid ?? account.id }))
-  const effectiveRemainingAccount = remainingAccount !== null && accounts.some(a => a.id === remainingAccount)
-    ? remainingAccount
-    : (accounts[0]?.id ?? null)
-  const remainingCredits = effectiveRemainingAccount !== null
-    ? accounts.find(a => a.id === effectiveRemainingAccount)?.credits
-    : undefined
 
   const tabs: { key: CardTab; label: string }[] = [
     { key: 'accounts', label: t('tabAccounts') },
     { key: 'models', label: t('tabModels') },
     { key: 'stats', label: t('tabCreditStats') },
-    { key: 'remaining', label: t('tabRemaining') },
-    // The entry switches live here, as a fifth tab of the same strip, rather
+    // The entry switches live here, as one more tab of the same strip, rather
     // than in a second tab bar above it: one strip is what every other surface
     // in this card uses, and a stacked pair read as two levels of navigation
     // when there is really one.
@@ -552,6 +756,11 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   return (
     <div className={css.body}>
             <div className={css.bodyBlock}>
+              {/* The status row and the tab strip are one sticky head: switching
+                  tabs replaces the panel below, never the chrome above it, and
+                  the refresh button keeps its right-hand seat while the panel
+                  scrolls under the bar. */}
+              <div className={css.stickyHead}>
               <div className={css.bodyRow}>
                 <span className={css.statusLine} role="status">
                   <span aria-hidden="true" className={cx(css.statusDot,
@@ -566,7 +775,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                         : t('signedOut')}
                   </span>
                 </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span className={css.bodyActions}>
                   <button type="button" className={css.refresh} disabled={busy} onClick={() => { void manualRefresh() }}>
                     {busy ? t('refreshing') : t('refresh')}
                   </button>
@@ -593,7 +802,11 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                   </button>
                 ))}
               </div>
+              </div>
 
+              {/* The head above is chrome; only this box scrolls, so the tab strip
+                  cannot move by a pixel while its panel is being read. */}
+              <div className={css.panels}>
               {tab === 'accounts' ? (
                 <div role="tabpanel">
                   <AccountCards
@@ -601,6 +814,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                     onChanged={handleChanged}
                     t={t as unknown as import('./AccountCard.tsx').AccountCardInjected['t']}
                   />
+                  <CheckInAllFab accounts={accounts} onChanged={handleChanged} t={t} />
                 </div>
               ) : null}
 
@@ -624,7 +838,12 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                   />
                   <h3 style={quotaTitleStyle}>{t('modelsHeading')}</h3>
                   {signedIn && status.selection !== undefined ? (
-                    <ModelSelection selection={status.selection} onSaved={() => { void refresh() }} t={t} />
+                    <ModelSelection
+                      selection={status.selection}
+                      contextWindows={status.contextWindows}
+                      onSaved={() => { void refresh() }}
+                      t={t}
+                    />
                   ) : null}
                   {signedIn && status.models !== undefined && status.models.length > 0 ? (
                     <div className={css.quotaList}>
@@ -644,52 +863,14 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                 </div>
               ) : null}
 
-              {tab === 'remaining' ? (
-                <div role="tabpanel">
-                  <h3 style={quotaTitleStyle}>{t('creditsHeading')}</h3>
-                  {signedIn && accounts.length > 1 ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px' }}>
-                      <AccountFilterMenu
-                        accounts={remainingOptions}
-                        accountFilter={effectiveRemainingAccount}
-                        onAccountFilterChange={setRemainingAccount}
-                        t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
-                        ariaLabel={t('creditsFilterAccount')}
-                        allowAll={false}
-                      />
-                    </div>
-                  ) : null}
-                  {signedIn && remainingCredits !== undefined ? (
-                    <div className={css.quotaList}>
-                      {remainingCredits.accounts
-                        .filter(account => account.remain > 0)
-                        .map((account, index) => (
-                          <CreditBar
-                            key={`${account.packageName}-${String(index)}`}
-                            label={account.packageName}
-                            remain={account.remain}
-                            size={account.size}
-                            t={t}
-                          />
-                        ))}
-                    </div>
-                  ) : null}
-                  {signedIn && effectiveRemainingAccount !== null && remainingCredits === undefined ? (
-                    <p className={css.bodyText}>{t('creditLoading')}</p>
-                  ) : null}
-                  {signedIn && effectiveRemainingAccount !== null && remainingCredits !== undefined && remainingCredits.accounts.length === 0
-                    ? <p className={css.bodyText}>{t('creditEmpty')}</p>
-                    : null}
-                </div>
-              ) : null}
-
               {tab === 'entries' ? (
                 <div role="tabpanel">
                   <CodeBuddyEntriesTab t={t} />
                 </div>
               ) : null}
+              </div>
             </div>
-    </div>
+          </div>
   )
 }
 
