@@ -121,6 +121,12 @@ export interface CodeBuddyStatusRouteOptions {
   entrySwitches?: () => CodeBuddyEntrySwitches
   /** Persist entry switches; false when no settings provider is attached. */
   setEntrySwitches?: (value: Partial<CodeBuddyEntrySwitches>) => Promise<boolean>
+  /**
+   * Re-read the live model catalog after an account change. The callback owns
+   * its own failure logging and resolves false when no live catalog was read;
+   * the routes await it so the next catalog read reflects the new account.
+   */
+  refreshModels?: () => Promise<boolean>
   /** Whether a settings provider is attached and could accept a write. */
   settingsWritable?: () => boolean
   /**
@@ -138,6 +144,18 @@ export interface CodeBuddyStatusRouteOptions {
   loginPoll?: (state: string, identity: CodeBuddyClientIdentity) => Promise<import('./oauth.ts').OAuthLoginResult | undefined>
   /** Resolve the current client identity for OAuth headers. */
   resolveIdentity?: () => Promise<CodeBuddyClientIdentity>
+}
+
+/**
+ * Refresh the catalog after an account change without letting a catalog
+ * failure turn a successful account operation into an error.
+ */
+async function refreshModelsAfterAccountChange(deps: CodeBuddyStatusRouteOptions): Promise<void> {
+  try {
+    await deps.refreshModels?.()
+  } catch {
+    // The model refresh is best-effort; account state is already committed.
+  }
 }
 
 /** Largest enabled-model write the route accepts (bounds an untrusted body). */
@@ -757,56 +775,67 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
     const creditsCache: { entry?: CreditsCacheEntry } = {}
     const dispose = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_STATUS_PATH,
       handler: codeBuddyStatusHandler(deps, creditsCache),
     })
     const disposeModels = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_MODELS_PATH,
       handler: codeBuddyEnabledModelsHandler(deps),
     })
     const disposeDockPreference = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_DOCK_PREFERENCE_PATH,
       handler: codeBuddyDockPreferenceHandler(deps),
     })
     const disposeEntrySwitches = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_ENTRY_SWITCHES_PATH,
       handler: codeBuddyEntrySwitchesHandler(deps),
     })
     const disposeCheckIn = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_CHECKIN_PATH,
       handler: codeBuddyCheckInHandler(deps),
     })
     const disposeLoginStart = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_LOGIN_START_PATH,
       handler: codeBuddyLoginStartHandler(deps),
     })
     const disposeLoginPoll = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_LOGIN_POLL_PATH,
       handler: codeBuddyLoginPollHandler(deps),
     })
     const disposeSwitch = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_SWITCH_ACCOUNT_PATH,
       handler: codeBuddySwitchAccountHandler(deps),
     })
     const disposeDelete = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_DELETE_ACCOUNT_PATH,
       handler: codeBuddyDeleteAccountHandler(deps),
     })
     const disposeImport = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_IMPORT_ACCOUNT_PATH,
       handler: codeBuddyImportAccountHandler(deps),
     })
     const disposeCreditStats = ctx.webServer.register({
       kind: 'exact',
+      auth: 'required',
       path: CODEBUDDY_CREDIT_STATS_PATH,
       handler: codeBuddyCreditStatsHandler(deps),
     })
@@ -1012,6 +1041,7 @@ export function codeBuddyLoginPollHandler(
         ...result.refreshExpiresAtMs !== undefined ? { refreshExpiresAtMs: result.refreshExpiresAtMs } : {},
       })
       await deps.accountStore.setActive(id)
+      await refreshModelsAfterAccountChange(deps)
       json(res, 200, {
         done: true,
         account: toWebAccount({ ...stored, active: true }),
@@ -1187,6 +1217,7 @@ export function codeBuddyImportAccountHandler(
           : {},
       })
       await deps.accountStore.setActive(id)
+      await refreshModelsAfterAccountChange(deps)
       // Seed the per-account credit cache with what the probe just read, so the
       // status refresh the client fires immediately afterwards reuses this
       // answer instead of racing a second upstream call (and instead of
@@ -1259,6 +1290,7 @@ export function codeBuddySwitchAccountHandler(
         json(res, 404, { error: 'account not found' })
         return
       }
+      await refreshModelsAfterAccountChange(deps)
       json(res, 200, { ok: true })
     } catch (error: unknown) {
       json(res, 500, { error: safeMessage(error) })
@@ -1301,6 +1333,7 @@ export function codeBuddyDeleteAccountHandler(
         json(res, 404, { error: 'account not found' })
         return
       }
+      await refreshModelsAfterAccountChange(deps)
       json(res, 200, { ok: true })
     } catch (error: unknown) {
       json(res, 500, { error: safeMessage(error) })

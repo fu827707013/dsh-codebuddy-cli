@@ -28,14 +28,29 @@ export const CODEBUDDY_PROVIDER = 'codebuddy-cli'
 export const CODEBUDDY_STREAM_IDLE_TIMEOUT_MS = 300_000
 
 /**
- * Image-request budgets at the dsh-llm-pi-ai defaults; the profile type made
- * them required in 0.1.1-rc.2. They bound requests to models whose catalog
- * entry declares `supportsImages`; text-only models never receive images.
+ * Image-request budgets at the dsh-llm-pi-ai defaults. Since DSH 0.3 these
+ * resolved-profile fields are read directly by `PiAiAdapter`:
+ *
+ * - `maxRequestImageBytes`: aggregate base64 payload bound for one request.
+ * - `maxRequestImages`: retained-image count bound for one request.
+ * - `imageOffloadCountQuantum`: how many images one overflow offload removes.
+ * - `requestImageBudgetCount`: divisors sharing the aggregate byte budget.
+ * - `requestImagePixelBudget`: aggregate total-pixel bound.
+ * - `maxImageBytes`: per-image cap in raw encoded bytes. The public config
+ *   spelling `requestImageMaxBytes` is not read from a resolved profile.
+ *
+ * They bound requests to models whose catalog entry declares `supportsImages`;
+ * text-only models never receive images. DSH 0.2.x read `requestImageMaxBytes`
+ * and no budget count, so keeping that old set silently produced a NaN budget
+ * on 0.3 and rejected every image-bearing request.
  */
 const REQUEST_IMAGE_BUDGETS = {
   maxRequestImageBytes: 20_971_520,
+  maxRequestImages: 50,
+  imageOffloadCountQuantum: 10,
+  requestImageBudgetCount: 20,
   requestImagePixelBudget: 4_194_304,
-  requestImageMaxBytes: 1_048_576,
+  maxImageBytes: 1_048_576,
 } as const
 
 /**
@@ -266,23 +281,12 @@ export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBu
   /**
    * Build the resolved profile for the CodeBuddy route.
    *
-   * The object is a deliberate superset of both supported `llm-pi-ai` shapes:
-   *
-   * - **DSH 0.1.2 era** — `configuredMaxTokens`, `piProvider`, the image
-   *   budgets, and the retry policy; no per-model failure map.
-   * - **DSH 0.1.5+** — additionally requires `modelErrors`, and reads it with
-   *   `profile.modelErrors.get(model)` inside `modelOf` before every model
-   *   lookup.
-   *
-   * Supplying every field is the one shape that works against both hosts. The
-   * object is built separately from its typed binding because the *installed*
-   * type declares only one of the two variants: a literal naming a field the
-   * local version does not know is a compile error, so the superset is built
-   * first and then bound through the compatibility cast below. The empty map is
-   * the honest value either way — this adapter reports no per-model failures,
-   * and an older host ignores the field completely.
+   * It carries the resolved fields `PiAiAdapter` reads on DSH 0.3:
+   * `modelErrors`, `configuredMaxTokens`, `piProvider`, the retry policy, and
+   * the image budgets above. The empty maps are honest values — this adapter
+   * reports no per-model failures and configures no output caps.
    */
-  const profileFields = {
+  const profile: ResolvedPiAiProviderProfile = {
     provider: CODEBUDDY_PROVIDER,
     displayName: 'CodeBuddy CLI',
     streamIdleTimeoutMs: CODEBUDDY_STREAM_IDLE_TIMEOUT_MS,
@@ -294,9 +298,6 @@ export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBu
     ...REQUEST_IMAGE_BUDGETS,
     piProvider: provider,
   }
-  // The cast is the compatibility seam: `profileFields` is a superset of each
-  // supported declaration, so it satisfies whichever one is installed.
-  const profile = profileFields as unknown as ResolvedPiAiProviderProfile
 
   let profiles = new Map<string, ResolvedPiAiProviderProfile>([[CODEBUDDY_PROVIDER, profile]])
 

@@ -9,6 +9,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-attachment'
+// Type-only: declares the `llm/models-updated` event emitted after the live
+// catalog replaces the static fallback.
+import type {} from '@deepseek-ai/dsh-llm'
 import { CodeBuddyCredentialStore } from './auth.ts'
 import { CodeBuddyCatalog } from './catalog.ts'
 import { createCodeBuddyAdapter, CODEBUDDY_PROVIDER } from './adapter.ts'
@@ -264,6 +267,43 @@ export function apply(ctx: Context, rawConfig: Config): void {
   })
   const catalog = new CodeBuddyCatalog()
   const shim = createCodeBuddyShim({ store, client, catalog, logger: ctx.logger })
+  let stopped = false
+  let invalidateCatalog: (() => void) | undefined
+
+  /**
+   * Fetch the live model roster, replace the fallback catalog, and tell DSH
+   * that the provider's catalog changed.
+   *
+   * The announcement is the part that matters to the pickers. DSH caches each
+   * provider's advertised models in the browser's model directory and reloads
+   * them on `llm/models-updated` (and on adapter registration); swapping the
+   * adapter's internal snapshot alone left the composer showing the static
+   * fallback list it had read while this fetch was still in flight.
+   *
+   * Best-effort: a signed-out machine, offline network, or upstream failure
+   * keeps the static fallback and never prevents the provider from serving.
+   */
+  const refreshModelCatalog = async (): Promise<boolean> => {
+    if (stopped) return false
+    try {
+      // `current()` avoids logging a warning on a signed-out machine; `resolve()`
+      // then refreshes an expired access token before the upstream call.
+      const credential = await store.current()
+      if (credential === undefined || stopped) return false
+      const models = await client.fetchModels(await store.resolve())
+      if (stopped) return false
+      catalog.set([...models])
+      invalidateCatalog?.()
+      ctx.emit('llm/models-updated', CODEBUDDY_PROVIDER)
+      return true
+    } catch (error: unknown) {
+      ctx.logger.warn(
+        'dsh-codebuddy-cli: dynamic model catalog unavailable; serving the static fallback list',
+        error,
+      )
+      return false
+    }
+  }
 
   // The authoritative configuration read. The settings document is the source
   // of truth once it exists, so read the live section on every call rather than
@@ -384,6 +424,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     setDockSegments,
     entrySwitches,
     setEntrySwitches,
+    refreshModels: refreshModelCatalog,
     settingsWritable: () => ctx.get('settings') !== undefined,
     checkIn: credential => client.checkIn(credential),
     refreshToken: credential => client.refreshToken(credential),
@@ -406,18 +447,20 @@ export function apply(ctx: Context, rawConfig: Config): void {
     store.setCliPath(next)
   })
 
-  let stopped = false
   ctx.effect(() => () => {
     stopped = true
     void shim.close()
     void clearHostHeartbeat()
   })
 
+  // The live upstream call does not need the loopback shim, so start it in
+  // parallel with the listener and the adapter registration.
+  void refreshModelCatalog()
+
   void shim.ready
     .then(() => {
       if (stopped) return
 
-      let invalidate: (() => void) | undefined
       try {
         // Constructed only once the listener holds a port: the provider's
         // models read the shim origin at construction time.
@@ -428,7 +471,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
           enabledModels,
           resolveAttachments: () => ctx.get('attachments'),
         })
-        invalidate = codebuddy.invalidate
+        invalidateCatalog = codebuddy.invalidate
 
         let releaseAdapter: (() => void) | undefined
         let releaseDirectory: (() => void) | undefined
@@ -473,22 +516,6 @@ export function apply(ctx: Context, rawConfig: Config): void {
         ctx.logger.error('dsh-codebuddy-cli: provider registration failed', error)
         return
       }
-
-      void (async () => {
-        try {
-          const credential = await store.current()
-          if (credential === undefined || stopped) return
-          const models = await client.fetchModels(credential)
-          if (stopped) return
-          catalog.set([...models])
-          invalidate?.()
-        } catch (error: unknown) {
-          ctx.logger.warn(
-            'dsh-codebuddy-cli: dynamic model catalog unavailable; serving the static fallback list',
-            error,
-          )
-        }
-      })()
     })
     .catch((error: unknown) => {
       ctx.logger.error('dsh-codebuddy-cli: loopback endpoint failed to start; provider not registered', error)

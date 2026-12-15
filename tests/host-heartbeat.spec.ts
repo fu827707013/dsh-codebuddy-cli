@@ -54,6 +54,8 @@ describe('host heartbeat', () => {
     expect(await readHostHeartbeat()).toBeUndefined()
   })
 
+  // Reading a process start time shells out on Windows (two PowerShell calls
+  // here), which can take a few seconds on a loaded machine.
   it('detects a recycled PID as dead (registeredAt after this process started)', async () => {
     // The current process started at some point in the past. If a stale
     // heartbeat claims a `registeredAt` that is *older* than this process's
@@ -77,7 +79,7 @@ describe('host heartbeat', () => {
     // this very PID) is alive.
     const genuine = { ...recycled, registeredAt: Date.now() }
     expect(isHeartbeatProcessAlive(genuine)).toBe(true)
-  })
+  }, 30_000)
 
   it('treats a malformed heartbeat file as absent', async () => {
     root = await mkdtemp(join(tmpdir(), 'wb-heartbeat-malformed-'))

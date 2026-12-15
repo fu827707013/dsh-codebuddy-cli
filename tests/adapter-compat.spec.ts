@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 /**
- * Dual-host compatibility guard for the `llm-pi-ai` resolved profile.
+ * Host compatibility guard for the `llm-pi-ai` resolved profile.
  *
  * The plugin is a host extension: `@deepseek-ai/dsh-llm-pi-ai` is an external
  * dependency resolved from whichever DSH is installed, while the profile object
@@ -14,10 +14,11 @@ import { dirname, join } from 'node:path'
  *
  *     CodeBuddy CLI 加载失败：Cannot read properties of undefined (reading 'get')
  *
- * That is what happened with DSH 0.1.5, whose `modelOf` dereferences
- * `profile.modelErrors.get(model)`. These tests pin the fields that actually
- * cross the boundary so a future `llm-pi-ai` change cannot silently reintroduce
- * a blank provider row.
+ * Missing image-budget fields are equally invisible until an image request,
+ * where a missing `requestImageBudgetCount` turns the budget into `NaN` and the
+ * attachment layer rejects it. These tests pin the fields that actually cross
+ * the boundary so a future `llm-pi-ai` change cannot silently reintroduce a
+ * blank provider row or a broken image turn.
  */
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -40,18 +41,18 @@ function objectLiteralAfter(anchor: string): string {
   throw new Error(`unbalanced object literal after: ${anchor}`)
 }
 
-describe('resolved profile carries every field both supported hosts read', () => {
-  const literal = objectLiteralAfter('const profileFields =')
+describe('resolved profile carries every field the 0.3 host reads', () => {
+  const literal = objectLiteralAfter('const profile: ResolvedPiAiProviderProfile =')
 
-  it('declares modelErrors, which DSH 0.1.5+ dereferences on every model lookup', () => {
-    // DSH >= 0.1.5 runs `profile.modelErrors.get(model)` in `modelOf`, reached
+  it('declares modelErrors, which the host dereferences on every model lookup', () => {
+    // `PiAiAdapter.modelOf` runs `profile.modelErrors.get(model)`, reached
     // from resolveModel -> modelInfo, which is exactly the path
     // buildModelCatalog walks for the model selector. An absent map there is
     // the reported TypeError, so this field is the fix.
     expect(literal).toContain('modelErrors')
   })
 
-  it('declares the fields DSH 0.1.2 reads, so the older host keeps working', () => {
+  it('declares the core resolved-profile fields', () => {
     for (const field of [
       'provider',
       'displayName',
@@ -71,20 +72,36 @@ describe('resolved profile carries every field both supported hosts read', () =>
     expect(literal).toMatch(/modelErrors:\s*new Map<[^>]*>\(\)/u)
   })
 
-  it('binds the superset through a compatibility cast, not a bare literal', () => {
-    // The installed host typings declare only one profile variant, so naming
-    // the other variant's field directly in a typed literal fails to compile.
-    // The cast is what lets one source support both versions.
-    expect(adapterSource).toContain(
-      'const profile = profileFields as unknown as ResolvedPiAiProviderProfile',
-    )
+  it('spreads the resolved image budgets into the profile', () => {
+    expect(literal).toContain('...REQUEST_IMAGE_BUDGETS')
+    const budgets = objectLiteralAfter('const REQUEST_IMAGE_BUDGETS =')
+    for (const field of [
+      'maxRequestImageBytes',
+      'maxRequestImages',
+      'imageOffloadCountQuantum',
+      'requestImageBudgetCount',
+      'requestImagePixelBudget',
+      'maxImageBytes',
+    ]) {
+      expect(budgets, `missing ${field}`).toContain(field)
+    }
+    // The public config spelling is not read from a resolved profile on 0.3;
+    // keeping it instead of requestImageBudgetCount produced NaN budgets.
+    expect(budgets).not.toContain('requestImageMaxBytes')
+  })
+
+  it('types the profile against the installed host declaration', () => {
+    // DSH 0.3 is the only supported host, so the literal must satisfy
+    // `ResolvedPiAiProviderProfile` directly; no cast may hide drift.
+    expect(adapterSource).toContain('const profile: ResolvedPiAiProviderProfile =')
+    expect(adapterSource).not.toContain('as unknown as ResolvedPiAiProviderProfile')
   })
 })
 
 describe('pi-ai host contract', () => {
   it('keeps llm-pi-ai external, so the profile must match the installed host', async () => {
     // If this package were bundled, the profile above would target the
-    // vendored copy and the dual-version reasoning would not apply.
+    // vendored copy rather than the running host.
     const manifest = JSON.parse(await readFile(join(here, '..', 'package.json'), 'utf8')) as {
       peerDependencies?: Record<string, string>
     }
