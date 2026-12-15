@@ -19,6 +19,7 @@ import type { CodeBuddySettingsKey } from './locales.ts'
 import { readEntrySwitches, writeEntrySwitch } from './entry-switches.ts'
 import type { EntrySwitches } from './entry-switches.ts'
 import css from './CodeBuddyPluginCard.module.css'
+import { Switch, cx } from './ui.tsx'
 
 /** One row in the switches tab. */
 interface SwitchRow {
@@ -87,24 +88,30 @@ export function CodeBuddyEntriesTab({ t }: { t: CodeBuddyPluginCardInjected['t']
       <ul className={css.entriesList}>
         {ROWS.map((row) => {
           const checked = state[row.key]
+          const locked = row.locked === true
+          const label = t(row.title)
           return (
             <li key={row.key} className={css.entriesRow}>
-              <label className={css.entriesLabel}>
-                <input
-                  type="checkbox"
-                  className={css.entriesCheckbox}
-                  checked={row.locked === true ? true : checked}
-                  disabled={busy !== undefined || row.locked === true}
-                  onChange={(event) => { void toggle(row.key, event.currentTarget.checked) }}
-                />
+              <div
+                className={cx(css.entriesLabel, locked ? css.entriesLabelLocked : undefined)}
+                /* The whole row is a convenience target for the switch; the
+                   switch itself is the keyboard-accessible control. */
+                onClick={locked || busy !== undefined ? undefined : () => { void toggle(row.key, !checked) }}
+              >
                 <span className={css.entriesText}>
                   <span className={css.entriesTitle}>
-                    {t(row.title)}
-                    {row.locked === true ? <span className={css.entriesLocked}>{t('entriesLocked')}</span> : null}
+                    {label}
+                    {locked ? <span className={css.entriesLocked}>{t('entriesLocked')}</span> : null}
                   </span>
                   <span className={css.entriesHint}>{t(row.hint)}</span>
                 </span>
-              </label>
+                <Switch
+                  checked={locked ? true : checked}
+                  disabled={busy !== undefined || locked}
+                  label={label}
+                  onChange={(next) => { void toggle(row.key, next) }}
+                />
+              </div>
             </li>
           )
         })}

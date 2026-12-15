@@ -47,9 +47,12 @@ describe('entry switches', () => {
 
   it('renders the settings row as a locked, always-on switch', () => {
     expect(tab).toMatch(/key: 'settingsSection'[^}]*locked: true/)
-    expect(tab).toMatch(/disabled=\{[^}]*row\.locked === true/)
+    // The row renders the same host-native switch as the writable rows, but a
+    // locked row disables it and forces it on.
+    expect(tab).toMatch(/<Switch/)
+    expect(tab).toMatch(/disabled=\{[^}]*locked\b/)
     // A locked row must still show checked, whatever the host reported.
-    expect(tab).toMatch(/row\.locked === true \? true : checked/)
+    expect(tab).toMatch(/checked=\{locked \? true : checked\}/)
   })
 
   it('renders the switches as a fifth tab of the existing strip, not a second bar', () => {

@@ -1,15 +1,8 @@
 /** CodeBuddy status card: the body shared by the Plugins page and the Settings tab. */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-// The icon exports are `…OutlineRegular` (1px stroke) / `…OutlineMedium` (1.3px
-// stroke); the retired `…Outline14` size-suffixed name yields `undefined`, which
-// React rejects as an invalid element type (error #130) and the whole card
-// renders as an empty tab. `Regular` is the 14px-weight default the host's own
-// plugins use.
-import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import {
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_DOCK_SEGMENTS,
@@ -28,6 +21,7 @@ import css from './CodeBuddyPluginCard.module.css'
 import { AccountCards } from './AccountCard.tsx'
 import { CodeBuddyEntriesTab } from './CodeBuddyEntriesTab.tsx'
 import { CreditStatsPanel, AccountFilterMenu } from './CreditStatsPanel.tsx'
+import { ChevronDown, Switch } from './ui.tsx'
 
 /** Localized copy injected by the browser-plugin registration. */
 export interface CodeBuddyPluginCardInjected {
@@ -58,8 +52,6 @@ const POLL_INTERVAL_MS = 60_000
 function cx(...names: Array<string | undefined>): string {
   return names.filter(name => name !== undefined && name !== '').join(' ')
 }
-
-const quotaTitleStyle: CSSProperties = { margin: '0 0 8px', fontSize: 13, lineHeight: 1.5, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }
 
 /** Localize an upstream promotional badge label, with an unknown-badge fallback. */
 function modelBadgeLabel(badge: string, t: CodeBuddyPluginCardInjected['t']): string {
@@ -115,17 +107,17 @@ function ModelOfferRow({ model, t }: {
   t: CodeBuddyPluginCardInjected['t']
 }): React.ReactNode {
   return (
-    <div>
-      <div className={css.quotaLabel}>
-        <span>{model.name}</span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          {model.badges?.map(badge => (
-            <span key={badge} className={css.badge}>{modelBadgeLabel(badge, t)}</span>
-          ))}
-          {model.free === true ? <span className={css.badge}>{t('freeModel')}</span> : null}
-        </span>
-      </div>
-      {model.credits === undefined ? null : <span className={css.bodyText}>{t('rate', { rate: model.credits })}</span>}
+    <div className={cx(css.listRow, css.listRowStatic)}>
+      <span className={css.listText}>
+        <span className={css.listTitle}>{model.name}</span>
+        {model.credits === undefined ? null : <span className={css.listHint}>{t('rate', { rate: model.credits })}</span>}
+      </span>
+      <span className={css.listMeta}>
+        {model.badges?.map(badge => (
+          <span key={badge} className={css.badge}>{modelBadgeLabel(badge, t)}</span>
+        ))}
+        {model.free === true ? <span className={css.badge}>{t('freeModel')}</span> : null}
+      </span>
     </div>
   )
 }
@@ -207,69 +199,79 @@ function ModelSelection({ selection, onSaved, t }: {
 
   const disabled = !selection.writable || saving
   return (
-    <div className={css.quotaList}>
-      <p className={css.bodyText} style={{ margin: 0 }}>
-        {selection.restricted ? t('optionalModelsHint') : t('optionalModelsAllHint')}
-      </p>
-      <div className={css.choiceList}>
-        {selection.choices.map(choice => (
-          <label
-            key={choice.id}
-            className={disabled ? cx(css.choiceRow, css.choiceRowDisabled) : cx(css.choiceRow)}
+    <div className={css.group}>
+      <h3 className={css.groupTitle}>{t('tabModels')}</h3>
+      <div className={css.card}>
+        <div className={css.cardCaption}>
+          <p className={css.rowHint}>
+            {selection.restricted ? t('optionalModelsHint') : t('optionalModelsAllHint')}
+          </p>
+        </div>
+        <div className={css.choiceList}>
+          {selection.choices.map(choice => (
+            <label
+              key={choice.id}
+              className={disabled ? cx(css.choiceRow, css.choiceRowDisabled) : cx(css.choiceRow)}
+            >
+              <span className={css.checkControl}>
+                <input
+                  type="checkbox"
+                  className={css.checkbox}
+                  checked={checked.has(choice.id)}
+                  disabled={disabled}
+                  onChange={() => { toggle(choice.id) }}
+                />
+                <svg className={css.checkMark} viewBox="0 0 12 12" aria-hidden="true" focusable="false">
+                  <path d="M2.5 6.2l2.4 2.4 4.6-4.9" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+              <span className={css.choiceName}>{choice.name}</span>
+              <span className={css.choiceMeta}>
+                {choice.badges?.map(badge => (
+                  <span key={badge} className={css.badge}>{modelBadgeLabel(badge, t)}</span>
+                ))}
+                {choice.credits === undefined ? null : <span>{t('rate', { rate: choice.credits })}</span>}
+              </span>
+            </label>
+          ))}
+        </div>
+        <div className={css.choiceActions}>
+          <button
+            type="button"
+            className={cx(css.button, css.buttonPrimary)}
+            disabled={disabled || !dirty}
+            onClick={() => { void save() }}
           >
-            <input
-              type="checkbox"
-              className={css.choiceBox}
-              checked={checked.has(choice.id)}
-              disabled={disabled}
-              onChange={() => { toggle(choice.id) }}
-            />
-            <span className={css.choiceName}>{choice.name}</span>
-            <span className={css.choiceMeta}>
-              {choice.badges?.map(badge => (
-                <span key={badge} className={css.badge}>{modelBadgeLabel(badge, t)}</span>
-              ))}
-              {choice.credits === undefined ? null : <span>{choice.credits}</span>}
-            </span>
-          </label>
-        ))}
+            {saving ? t('optionalModelsSaving') : t('optionalModelsSave')}
+          </button>
+          <button
+            type="button"
+            className={cx(css.button, css.buttonCompact)}
+            disabled={disabled || draft.length === all}
+            onClick={() => {
+              setSaved(false)
+              setDraft(selection.choices.map(choice => choice.id))
+            }}
+          >
+            {t('optionalModelsSelectAll')}
+          </button>
+          <button
+            type="button"
+            className={cx(css.button, css.buttonCompact)}
+            disabled={disabled || draft.length === 0}
+            onClick={() => {
+              setSaved(false)
+              setDraft([])
+            }}
+          >
+            {t('optionalModelsClear')}
+          </button>
+          {saved && !dirty ? <span className={css.hintInline} role="status">{t('optionalModelsSaved')}</span> : null}
+        </div>
       </div>
-      <div className={css.choiceActions}>
-        <button
-          type="button"
-          className={css.choiceSave}
-          disabled={disabled || !dirty}
-          onClick={() => { void save() }}
-        >
-          {saving ? t('optionalModelsSaving') : t('optionalModelsSave')}
-        </button>
-        <button
-          type="button"
-          className={css.refresh}
-          disabled={disabled || draft.length === all}
-          onClick={() => {
-            setSaved(false)
-            setDraft(selection.choices.map(choice => choice.id))
-          }}
-        >
-          {t('optionalModelsSelectAll')}
-        </button>
-        <button
-          type="button"
-          className={css.refresh}
-          disabled={disabled || draft.length === 0}
-          onClick={() => {
-            setSaved(false)
-            setDraft([])
-          }}
-        >
-          {t('optionalModelsClear')}
-        </button>
-        {saved && !dirty ? <span className={css.bodyText} style={{ margin: 0 }}>{t('optionalModelsSaved')}</span> : null}
-      </div>
-      {!selection.writable ? <p className={css.bodyText}>{t('optionalModelsReadOnly')}</p> : null}
+      {!selection.writable ? <p className={css.rowHint}>{t('optionalModelsReadOnly')}</p> : null}
       {selection.writable && draft.length === 0
-        ? <p className={css.bodyText}>{t('optionalModelsEmptyWarning')}</p>
+        ? <p className={css.rowHint}>{t('optionalModelsEmptyWarning')}</p>
         : null}
       {error === undefined ? null : <p className={css.bodyError}>{t('optionalModelsSaveFailed', { message: error })}</p>}
     </div>
@@ -411,43 +413,48 @@ function DockPreference({ value, segments, writable, onSaved, t }: {
   }
 
   return (
-    <div className={css.quotaList} style={{ marginBottom: 16 }}>
-      <h3 style={quotaTitleStyle}>{t('dockPreferenceHeading')}</h3>
-      <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: writable ? 'pointer' : 'default' }}>
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={!writable || saving}
-          onChange={(event) => { void saveVisibility(event.target.checked) }}
-          style={{ marginTop: 2 }}
-        />
-        <span>
-          {t('dockPreferenceLabel')}
-          {saving ? <span className={css.bodyText}> {t('dockPreferenceSaving')}</span> : null}
-          {saved && !saving ? <span className={css.bodyText}> {t('dockPreferenceSaved')}</span> : null}
-        </span>
-      </label>
-      <p className={css.bodyText}>{t('dockPreferenceHint')}</p>
-      <p className={css.bodyText} style={{ marginTop: 12 }}>{t('dockSegmentsHint')}</p>
-      <div className={css.quotaList} style={{ marginTop: 8 }}>
+    <div className={css.group}>
+      <h3 className={css.groupTitle}>{t('dockPreferenceHeading')}</h3>
+      <div className={css.card}>
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.rowTitle}>{t('dockPreferenceLabel')}</span>
+            <span className={css.rowHint}>{t('dockPreferenceHint')}</span>
+          </span>
+          <Switch
+            checked={checked}
+            disabled={!writable || saving}
+            label={t('dockPreferenceLabel')}
+            onChange={(next) => { void saveVisibility(next) }}
+          />
+        </div>
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.rowHint}>{t('dockSegmentsHint')}</span>
+          </span>
+        </div>
         {CODEBUDDY_DOCK_SEGMENTS.map(segment => (
-          <label
-            key={segment}
-            style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: writable ? 'pointer' : 'default' }}
-          >
-            <input
-              type="checkbox"
+          <div key={segment} className={css.row}>
+            <span className={css.rowText}>
+              <span className={css.rowTitle}>{t(segmentLabel[segment])}</span>
+            </span>
+            <Switch
               checked={chosen.includes(segment)}
               disabled={!writable || saving}
-              onChange={(event) => { void toggleSegment(segment, event.target.checked) }}
-              style={{ marginTop: 2 }}
+              label={t(segmentLabel[segment])}
+              onChange={(on) => { void toggleSegment(segment, on) }}
             />
-            <span>{t(segmentLabel[segment])}</span>
-          </label>
+          </div>
         ))}
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.rowHint}>{t('dockSegmentsEmpty')}</span>
+          </span>
+        </div>
       </div>
-      <p className={css.bodyText}>{t('dockSegmentsEmpty')}</p>
-      {writable ? null : <p className={css.bodyText}>{t('dockPreferenceReadOnly')}</p>}
+      {saving ? <p className={css.rowHint} role="status">{t('dockPreferenceSaving')}</p> : null}
+      {saved && !saving ? <p className={css.rowHint} role="status">{t('dockPreferenceSaved')}</p> : null}
+      {writable ? null : <p className={css.rowHint}>{t('dockPreferenceReadOnly')}</p>}
       {error === undefined ? null : <p className={css.bodyError}>{t('dockPreferenceSaveFailed', { message: error })}</p>}
     </div>
   )
@@ -472,6 +479,8 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   const [busy, setBusy] = useState(false)
   const [remainingAccount, setRemainingAccount] = useState<string | null>(null)
   const mounted = useRef(true)
+  const tabBaseId = useId()
+  const tabRefs = useRef(new Map<CardTab, HTMLButtonElement>())
 
   useEffect(() => {
     mounted.current = true
@@ -536,6 +545,11 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   const remainingCredits = effectiveRemainingAccount !== null
     ? accounts.find(a => a.id === effectiveRemainingAccount)?.credits
     : undefined
+  // Packages whose remaining credit is zero are not bars; an account holding
+  // only exhausted packages reads as empty, not as a blank card body.
+  const remainingBars = remainingCredits === undefined
+    ? []
+    : remainingCredits.accounts.filter(account => account.remain > 0)
 
   const tabs: { key: CardTab; label: string }[] = [
     { key: 'accounts', label: t('tabAccounts') },
@@ -549,146 +563,178 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
     { key: 'entries', label: t('tabEntries') },
   ]
 
+  /**
+   * Roving-tabindex keyboard model for the tab strip: arrows move selection and
+   * focus, Home/End jump to the ends. Without it the strip is five buttons that
+   * only Tab can traverse, and the off-screen fifth tab is unreachable.
+   */
+  const onTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    const keys = tabs.map(entry => entry.key)
+    const last = keys.length - 1
+    let next: number | undefined
+    if (event.key === 'ArrowRight') next = index === last ? 0 : index + 1
+    else if (event.key === 'ArrowLeft') next = index === 0 ? last : index - 1
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = last
+    if (next === undefined) return
+    event.preventDefault()
+    const key = keys[next] as CardTab
+    setTab(key)
+    tabRefs.current.get(key)?.focus()
+  }
+
+  // The signed-in account name: the nickname when the upstream reports one,
+  // the product name otherwise. The identity row keeps the same shape in every
+  // state so the card never reflows when a poll flips it.
+  const statusName = signedIn
+    ? (status.nickname !== undefined && status.nickname !== '' ? status.nickname : 'CodeBuddy CLI')
+    : status.status === 'error' ? t('requestFailed') : t('signedOut')
+  const expiry = signedIn && status.expiresAt !== undefined
+    ? t('accessTokenExpires', { time: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(status.expiresAt)) })
+    : undefined
+
   return (
-    <div className={css.body}>
-            <div className={css.bodyBlock}>
-              <div className={css.bodyRow}>
-                <span className={css.statusLine} role="status">
-                  <span aria-hidden="true" className={cx(css.statusDot,
-                    status.status === 'signed-in' ? css.statusDotSignedIn
-                      : status.status === 'error' ? css.statusDotError
-                        : css.statusDotSignedOut)} />
-                  <span>
-                    {signedIn
-                      ? (status.nickname === undefined ? t('signedInAs', { nickname: '' }).replace(/[:：]\s*$/, '') : t('signedInAs', { nickname: status.nickname }))
-                      : status.status === 'error'
-                        ? t('requestFailed')
-                        : t('signedOut')}
-                  </span>
-                </span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <button type="button" className={css.refresh} disabled={busy} onClick={() => { void manualRefresh() }}>
-                    {busy ? t('refreshing') : t('refresh')}
-                  </button>
-                </span>
+    <div className={css.section}>
+      <div className={css.card}>
+        <div className={css.identityRow}>
+          <span className={css.avatar} aria-hidden="true">{signedIn ? statusName.charAt(0).toUpperCase() : 'C'}</span>
+          <span className={css.identityCopy}>
+            <span className={css.identityName} role={status.status === 'error' ? 'status' : undefined}>
+              {signedIn ? t('signedInAs', { nickname: statusName }) : statusName}
+            </span>
+            {expiry === undefined ? null : <span className={css.identityMeta}>{expiry}</span>}
+          </span>
+          <button
+            type="button"
+            className={cx(css.button, css.buttonCompact)}
+            disabled={busy}
+            onClick={() => { void manualRefresh() }}
+          >
+            {busy ? t('refreshing') : t('refresh')}
+          </button>
+        </div>
+      </div>
+
+      <div className={css.tabBar} role="tablist" aria-label={t('accountPanelHeading')}>
+        {tabs.map((item, index) => (
+          <button
+            key={item.key}
+            type="button"
+            role="tab"
+            id={`${tabBaseId}-tab-${item.key}`}
+            aria-controls={`${tabBaseId}-panel-${item.key}`}
+            aria-selected={tab === item.key}
+            tabIndex={tab === item.key ? 0 : -1}
+            ref={(element) => {
+              if (element === null) tabRefs.current.delete(item.key)
+              else tabRefs.current.set(item.key, element)
+            }}
+            className={cx(css.tab, tab === item.key ? css.tabActive : undefined)}
+            onClick={() => { setTab(item.key) }}
+            onKeyDown={(event) => { onTabKeyDown(event, index) }}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'accounts' ? (
+        <div role="tabpanel" id={`${tabBaseId}-panel-accounts`} aria-labelledby={`${tabBaseId}-tab-accounts`}>
+          <AccountCards
+            accounts={accounts}
+            onChanged={handleChanged}
+            t={t as unknown as import('./AccountCard.tsx').AccountCardInjected['t']}
+          />
+        </div>
+      ) : null}
+
+      {tab === 'models' ? (
+        <div role="tabpanel" id={`${tabBaseId}-panel-models`} aria-labelledby={`${tabBaseId}-tab-models`} className={css.panelStack}>
+          {/*
+            A plain configuration read, so it is offered regardless of sign-in
+            state: the dock row is visible before anyone signs in too, and this
+            is the only surface that can turn it off.
+          */}
+          <DockPreference
+            value={status.status === 'error' ? undefined : status.showDockOnOtherProviders}
+            segments={status.status === 'error' ? undefined : status.dockSegments}
+            writable={status.status !== 'error'
+              && status.showDockOnOtherProvidersWritable === true
+              && status.dockSegmentsWritable === true}
+            onSaved={() => { void refresh() }}
+            t={t}
+          />
+          {signedIn && status.selection !== undefined ? (
+            <ModelSelection selection={status.selection} onSaved={() => { void refresh() }} t={t} />
+          ) : null}
+          {signedIn && status.models !== undefined && status.models.length > 0 ? (
+            <div className={css.group}>
+              <h3 className={css.groupTitle}>{t('modelsHeading')}</h3>
+              <div className={cx(css.card, css.listCard)}>
+                {status.models.map(model => <ModelOfferRow key={model.id} model={model} t={t} />)}
               </div>
-              {signedIn && status.expiresAt !== undefined
-                ? <p className={css.bodyText}>
-                    {t('accessTokenExpires', { time: new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(status.expiresAt)) })}
-                  </p>
-                : null}
-
-              {/* Horizontal tab bar */}
-              <div className={css.tabBar} role="tablist" aria-label={t('accountPanelHeading')}>
-                {tabs.map(item => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={tab === item.key}
-                    className={cx(css.tab, tab === item.key ? css.tabActive : undefined)}
-                    onClick={() => { setTab(item.key) }}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              {tab === 'accounts' ? (
-                <div role="tabpanel">
-                  <AccountCards
-                    accounts={accounts}
-                    onChanged={handleChanged}
-                    t={t as unknown as import('./AccountCard.tsx').AccountCardInjected['t']}
-                  />
-                </div>
-              ) : null}
-
-              {tab === 'models' ? (
-                <div role="tabpanel">
-                  {/*
-                    A plain configuration read, so it is offered regardless of
-                    sign-in state: the dock row is visible before anyone signs in
-                    too, and this is the only surface that can turn it off. It
-                    leads the panel because it is a display preference, not a
-                    model choice — the list below is long enough to bury it.
-                  */}
-                  <DockPreference
-                    value={status.status === 'error' ? undefined : status.showDockOnOtherProviders}
-                    segments={status.status === 'error' ? undefined : status.dockSegments}
-                    writable={status.status !== 'error'
-                      && status.showDockOnOtherProvidersWritable === true
-                      && status.dockSegmentsWritable === true}
-                    onSaved={() => { void refresh() }}
-                    t={t}
-                  />
-                  <h3 style={quotaTitleStyle}>{t('modelsHeading')}</h3>
-                  {signedIn && status.selection !== undefined ? (
-                    <ModelSelection selection={status.selection} onSaved={() => { void refresh() }} t={t} />
-                  ) : null}
-                  {signedIn && status.models !== undefined && status.models.length > 0 ? (
-                    <div className={css.quotaList}>
-                      {status.models.map(model => <ModelOfferRow key={model.id} model={model} t={t} />)}
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {tab === 'stats' ? (
-                <div role="tabpanel">
-                  <CreditStatsPanel
-                    accounts={accounts}
-                    onChanged={handleChanged}
-                    t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
-                  />
-                </div>
-              ) : null}
-
-              {tab === 'remaining' ? (
-                <div role="tabpanel">
-                  <h3 style={quotaTitleStyle}>{t('creditsHeading')}</h3>
-                  {signedIn && accounts.length > 1 ? (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 10px' }}>
-                      <AccountFilterMenu
-                        accounts={remainingOptions}
-                        accountFilter={effectiveRemainingAccount}
-                        onAccountFilterChange={setRemainingAccount}
-                        t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
-                        ariaLabel={t('creditsFilterAccount')}
-                        allowAll={false}
-                      />
-                    </div>
-                  ) : null}
-                  {signedIn && remainingCredits !== undefined ? (
-                    <div className={css.quotaList}>
-                      {remainingCredits.accounts
-                        .filter(account => account.remain > 0)
-                        .map((account, index) => (
-                          <CreditBar
-                            key={`${account.packageName}-${String(index)}`}
-                            label={account.packageName}
-                            remain={account.remain}
-                            size={account.size}
-                            t={t}
-                          />
-                        ))}
-                    </div>
-                  ) : null}
-                  {signedIn && effectiveRemainingAccount !== null && remainingCredits === undefined ? (
-                    <p className={css.bodyText}>{t('creditLoading')}</p>
-                  ) : null}
-                  {signedIn && effectiveRemainingAccount !== null && remainingCredits !== undefined && remainingCredits.accounts.length === 0
-                    ? <p className={css.bodyText}>{t('creditEmpty')}</p>
-                    : null}
-                </div>
-              ) : null}
-
-              {tab === 'entries' ? (
-                <div role="tabpanel">
-                  <CodeBuddyEntriesTab t={t} />
-                </div>
-              ) : null}
             </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {tab === 'stats' ? (
+        <div role="tabpanel" id={`${tabBaseId}-panel-stats`} aria-labelledby={`${tabBaseId}-tab-stats`}>
+          <CreditStatsPanel
+            accounts={accounts}
+            onChanged={handleChanged}
+            t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
+          />
+        </div>
+      ) : null}
+
+      {tab === 'remaining' ? (
+        <div role="tabpanel" id={`${tabBaseId}-panel-remaining`} aria-labelledby={`${tabBaseId}-tab-remaining`} className={css.panelStack}>
+          <div className={css.group}>
+            <h3 className={css.groupTitle}>{t('creditsHeading')}</h3>
+            {signedIn && accounts.length > 1 ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <AccountFilterMenu
+                  accounts={remainingOptions}
+                  accountFilter={effectiveRemainingAccount}
+                  onAccountFilterChange={setRemainingAccount}
+                  t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
+                  ariaLabel={t('creditsFilterAccount')}
+                  allowAll={false}
+                />
+              </div>
+            ) : null}
+            <div className={cx(css.card, css.cardPadded)}>
+              {signedIn ? null : <p className={css.rowHint}>{t('creditSignedOut')}</p>}
+              {signedIn && remainingCredits !== undefined ? (
+                <div className={css.stack}>
+                  {remainingBars.map((account, index) => (
+                      <CreditBar
+                        key={`${account.packageName}-${String(index)}`}
+                        label={account.packageName}
+                        remain={account.remain}
+                        size={account.size}
+                        t={t}
+                      />
+                  ))}
+                </div>
+              ) : null}
+              {signedIn && effectiveRemainingAccount !== null && remainingCredits === undefined ? (
+                <p className={css.rowHint}>{t('creditLoading')}</p>
+              ) : null}
+              {signedIn && effectiveRemainingAccount !== null && remainingCredits !== undefined && remainingBars.length === 0
+                ? <p className={css.rowHint}>{t('creditEmpty')}</p>
+                : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {tab === 'entries' ? (
+        <div role="tabpanel" id={`${tabBaseId}-panel-entries`} aria-labelledby={`${tabBaseId}-tab-entries`}>
+          <CodeBuddyEntriesTab t={t} />
+        </div>
+      ) : null}
     </div>
   )
 }
@@ -701,7 +747,7 @@ export function CodeBuddyPluginCard({ t }: CodeBuddyPluginCardProps) {
   const title = t('title')
 
   return (
-    <li className={open ? cx(css.card, css.cardOpen) : cx(css.card)}>
+    <li className={open ? cx(css.cardShell, css.cardShellOpen) : cx(css.cardShell)}>
       <button
         type="button"
         className={css.header}
@@ -713,9 +759,9 @@ export function CodeBuddyPluginCard({ t }: CodeBuddyPluginCardProps) {
           <span className={css.name}>{title}</span>
           <span className={css.description}>{t('intro')}</span>
         </span>
-        <IconChevronDownOutlineRegular className={open ? cx(css.chevron, css.chevronOpen) : cx(css.chevron)} />
+        <ChevronDown open={open} />
       </button>
-      {open ? <CodeBuddyConfigBody t={t} /> : null}
+      {open ? <div className={css.cardBody}><CodeBuddyConfigBody t={t} /></div> : null}
     </li>
   )
 }

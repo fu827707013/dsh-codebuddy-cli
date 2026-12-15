@@ -118,6 +118,22 @@ export function AccountFilterMenu({ accounts, accountFilter, onAccountFilterChan
   allowAll?: boolean
 }): React.ReactNode {
   const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (event: PointerEvent): void => {
+      if (rootRef.current !== null && !rootRef.current.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer, true)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
   const active = accountFilter !== null && accounts.some(a => a.accountId === accountFilter)
     ? accounts.find(a => a.accountId === accountFilter)
     : undefined
@@ -130,7 +146,7 @@ export function AccountFilterMenu({ accounts, accountFilter, onAccountFilterChan
         ? (accounts[0].accountName ?? accounts[0].accountId)
         : t('statsTrendAllAccounts')
   return (
-    <div style={{ position: 'relative', flex: 'none' }}>
+    <div ref={rootRef} style={{ position: 'relative', flex: 'none' }}>
       <button type="button" className={css.statsFilterButton} onClick={() => { setOpen(!open) }} aria-label={ariaLabel} aria-haspopup="menu" aria-expanded={open}>
         <UsersIcon />
         <span style={{ maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
@@ -166,19 +182,22 @@ export function AccountFilterMenu({ accounts, accountFilter, onAccountFilterChan
   )
 }
 
-/** Model color palette (theme tokens so dark mode stays readable). */
+/**
+ * Model colour ramp. Every step is declared on `.panelStack` as a theme token
+ * (or a mix of two), so the chart follows light/dark instead of falling back to
+ * fixed hex values on a token the host does not define.
+ */
 const MODEL_COLORS = [
-  'var(--stats-color-1, #10b981)',
-  'var(--stats-color-2, #0d9488)',
-  'var(--stats-color-3, #8b5cf6)',
-  'var(--stats-color-4, #f59e0b)',
-  'var(--stats-color-5, #f43f5e)',
-  'var(--stats-color-6, #6366f1)',
-  'var(--stats-color-7, #0ea5e9)',
-  'var(--stats-color-8, #84cc16)',
+  'var(--cb-chart-1)',
+  'var(--cb-chart-2)',
+  'var(--cb-chart-3)',
+  'var(--cb-chart-4)',
+  'var(--cb-chart-5)',
+  'var(--cb-chart-6)',
+  'var(--cb-chart-7)',
+  'var(--cb-chart-8)',
 ]
 const MAX_MODELS = 5
-const OTHER_MODEL = '其他'
 
 interface ModelChartPoint {
   date: string
@@ -186,8 +205,8 @@ interface ModelChartPoint {
   [model: string]: number | string
 }
 
-/** Build stacked chart data: top models by consumption, the rest folded into「其他」. */
-function buildStackedChart(daily: readonly CodeBuddyWebUsageDaily[]): { models: string[]; points: ModelChartPoint[] } {
+/** Build stacked chart data: top models by consumption, the rest folded into the localized "other" series. */
+function buildStackedChart(daily: readonly CodeBuddyWebUsageDaily[], otherLabel: string): { models: string[]; points: ModelChartPoint[] } {
   const totals = new Map<string, number>()
   for (const point of daily) {
     for (const model of point.models ?? []) {
@@ -201,13 +220,13 @@ function buildStackedChart(daily: readonly CodeBuddyWebUsageDaily[]): { models: 
   const points: ModelChartPoint[] = daily.map(point => {
     const entry: ModelChartPoint = { date: point.date, total: point.usage }
     for (const model of point.models ?? []) {
-      const key = top.includes(model.model) ? model.model : OTHER_MODEL
+      const key = top.includes(model.model) ? model.model : otherLabel
       entry[key] = (typeof entry[key] === 'number' ? entry[key] as number : 0) + model.credit
     }
     return entry
   })
   const models = [...top]
-  if (points.some(point => point[OTHER_MODEL] !== undefined)) models.push(OTHER_MODEL)
+  if (points.some(point => point[otherLabel] !== undefined)) models.push(otherLabel)
   return { models, points }
 }
 
@@ -231,11 +250,14 @@ function StackedTrendChart({ points, models, t }: {
   const padTop = 8
   const chartBottom = height - axisH
   const max = Math.max(...points.map(p => p.total), 1)
-  const barGap = 3
-  const barWidth = Math.min(28, Math.max(2, (width - points.length * barGap) / points.length))
+  // Columns share the plot width: a one-day (or one-week) range must not render
+  // as a sliver in the corner. Bars are capped and centred in their column.
+  const slotWidth = width / points.length
+  const barWidth = Math.min(40, Math.max(4, slotWidth * 0.55))
+  const columnX = (index: number): number => index * slotWidth + (slotWidth - barWidth) / 2
   const gridLines = [0.25, 0.5, 0.75, 1]
   const bars = points.map((point, index) => {
-    const x = index * (barWidth + barGap)
+    const x = columnX(index)
     const stackTop = chartBottom
     const visible = series.map((model, mi) => ({
       model,
@@ -253,7 +275,9 @@ function StackedTrendChart({ points, models, t }: {
           y={y}
           width={barWidth}
           height={Math.max(1, h)}
-          fill={MODEL_COLORS[segment.mi % MODEL_COLORS.length] ?? MODEL_COLORS[0]}
+          /* CSS variables are not resolved in SVG presentation attributes;
+             the paint must go through the style property. */
+          style={{ fill: MODEL_COLORS[segment.mi % MODEL_COLORS.length] ?? MODEL_COLORS[0] }}
           rx={isTop ? 3 : 0}
         >
           <title>{`${point.date} · ${segmentLabel(segment.model)} ${formatNumber(segment.value)}`}</title>
@@ -274,10 +298,14 @@ function StackedTrendChart({ points, models, t }: {
   const hoveredTotal = hoveredModels.reduce((sum, segment) => sum + segment.value, 0)
   const labelIndices = [...new Set([0, Math.floor((points.length - 1) / 2), points.length - 1])]
 
+  const tooltipLeft = hover === null
+    ? '8px'
+    : `clamp(0px, ${String(((hover + 0.5) / points.length) * 100)}%, calc(100% - 220px))`
+
   const renderTooltip = (): React.ReactNode => {
     if (hovered === undefined) return null
     return (
-      <div className={css.statsChartTooltip} role="status">
+      <div className={css.statsChartTooltip} role="status" style={{ left: tooltipLeft }}>
         <div className={css.statsChartTooltipTitle}>
           {t('statsTrendTooltipTitle', { date: formatChartDate(hovered.date) })}
         </div>
@@ -303,19 +331,28 @@ function StackedTrendChart({ points, models, t }: {
 
   return (
     <div style={{ position: 'relative' }}>
-      <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="credit trend chart">
+        <svg viewBox={`0 0 ${width} ${height}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label={t('statsTrendTitle')}>
         {gridLines.map(fraction => {
           const gy = chartBottom - fraction * (chartBottom - padTop)
           return (
-            <line key={fraction} x1={0} x2={width} y1={gy} y2={gy} stroke="var(--dsw-alias-border-l2)" strokeWidth={1} strokeDasharray="3 3" />
+            <line
+              key={fraction}
+              x1={0}
+              x2={width}
+              y1={gy}
+              y2={gy}
+              strokeWidth={1}
+              strokeDasharray="3 3"
+              style={{ stroke: 'var(--dsw-alias-border-l2)' }}
+            />
           )
         })}
         {bars}
         {/* Invisible hover capture: one full-plot-width strip per column so the
             tooltip can follow the mouse across the whole column, not just the bar. */}
         {points.map((point, index) => {
-          const x = index * (barWidth + barGap)
-          const w = barWidth + barGap
+          const x = index * slotWidth
+          const w = slotWidth
           return (
             <rect
               key={`hit-${point.date}`}
@@ -553,7 +590,11 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
     void fetchStats(false)
   }, [fetchStats])
 
-  const status = load.phase === 'ok' ? load.value : undefined
+  // A refresh keeps the last good document on screen: blanking the whole tab
+  // (summary, chart, tables) on every click loses scroll context and jumps.
+  const lastValue = useRef<CodeBuddyCreditStats | undefined>(undefined)
+  if (load.phase === 'ok') lastValue.current = load.value
+  const status = load.phase === 'ok' ? load.value : lastValue.current
 
   // —— Trend chart: per-account daily series when a specific account is picked.
   const filterAccounts = status !== undefined && status.accounts.length > 0
@@ -569,7 +610,7 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
         : status.daily)
     : []
   const trendPoints = chartPoints(trendDaily, trendRange)
-  const stacked = buildStackedChart(trendPoints)
+  const stacked = buildStackedChart(trendPoints, t('statsTrendOther'))
   const hasModelDetail = trendPoints.some(point => (point.models?.length ?? 0) > 0)
   const chartModels = stacked.models.length > 1 && hasModelDetail ? stacked.models : ['total']
   const chartData: ModelChartPoint[] = chartModels.length > 1
@@ -625,10 +666,10 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
   )
 
   return (
-    <div>
+    <div className={css.panelStack} aria-busy={load.phase === 'loading'}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <p className={css.bodyText} style={{ margin: 0 }}>{t('statsHeading')}</p>
-        <button type="button" className={css.choiceSave} disabled={load.phase === 'loading'} onClick={() => { void fetchStats(true) }}>
+        <p className={css.groupTitle}>{t('statsHeading')}</p>
+        <button type="button" className={cx(css.button, css.buttonCompact)} disabled={load.phase === 'loading'} onClick={() => { void fetchStats(true) }}>
           {load.phase === 'loading' ? t('statsRefreshing') : t('statsRefresh')}
         </button>
       </div>
@@ -636,7 +677,7 @@ export function CreditStatsPanel({ accounts, onChanged, t }: {
       {load.phase === 'error' ? (
         <div className={cx(css.statsAlert, css.statsAlertError)}>
           <span>{t('statsLoadFailed')}: {load.message}</span>
-          <button type="button" className={css.refresh} style={{ padding: '2px 8px' }} onClick={() => { void fetchStats(true) }}>{t('statsRetry')}</button>
+          <button type="button" className={cx(css.button, css.buttonCompact)} onClick={() => { void fetchStats(true) }}>{t('statsRetry')}</button>
         </div>
       ) : null}
 

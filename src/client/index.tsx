@@ -20,8 +20,8 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 // `plugins.row.config`) are declared by the plugin-manager's SlotMap merge, so
 // contributors can type their registrations without importing the package.
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-// Type-only: declares `sidebar.panellist` (the row) — the route that survives a
-// deployment disabling `ui-settings-plugins` (issue #17).
+// Type-only: declares `sidebar.panellist` (the row) — a route independent of
+// the settings/Plugins-page surfaces (issue #17).
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 // Type-only: declares `main`, the keyed panel slot the sidebar row selects.
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -71,7 +71,8 @@ const SIDEBAR_PANEL_ID = 'dsh-codebuddy-cli'
  * without adding its declarer there makes the whole client entry fail to
  * resolve — the symptom is a bare `client ✗` from a package reload while the
  * host provider keeps working. `plugins.bundle.config` / `plugins.row.config`
- * are declared by `@deepseek-ai/dsh-client-ui-plugin-manager`.
+ * are declared by `@deepseek-ai/dsh-client-ui-plugin-manager`, and
+ * `settings.section` by `@deepseek-ai/dsh-client-ui-settings-general`.
  *
  * `layout` is a SERVICE, not a slot declarer, and the two lists are independent:
  * `dsh.client.inject` orders package loading, while this list decides which

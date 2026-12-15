@@ -93,7 +93,7 @@ export const en = {
   tabRemaining: 'Remaining credit',
   tabEntries: 'Entries',
   // —— Account cards (workbuddy-switch style) ——
-  accountCardAdd: 'OAuth sign in to add account',
+  accountCardAdd: 'Sign in to add account',
   // —— Paste-token import ——
   accountImportOpen: 'Add by pasting tokens',
   accountImportHint: 'Paste the refresh_token from CodeBuddy. The refresh token is the long-lived credential, so it is the one that matters — an access token alone expires and cannot be renewed.',
@@ -110,7 +110,8 @@ export const en = {
   accountImportFailed: 'Could not add the account: {message}',
   accountImportNeedRefresh: 'Paste a refresh_token first.',
   accountImportStoredNote: 'Nothing is saved unless the check succeeds.',
-  accountCardNoAccounts: 'No accounts yet. Sign in with the QR code above to add your first CodeBuddy account.',
+  accountCardNoAccounts: 'No accounts yet. Sign in below to add your first CodeBuddy account.',
+  statsTrendOther: 'Other',
   accountCardSetActive: 'Set as current',
   accountCardActive: 'Current',
   accountCardMore: 'More account actions',
@@ -311,7 +312,7 @@ export const zh: Record<CodeBuddySettingsKey, string> = {
   tabRemaining: '剩余积分',
   tabEntries: '入口',
   // —— 账号卡片（workbuddy-switch 同款） ——
-  accountCardAdd: '扫码登录添加账号',
+  accountCardAdd: '登录并添加账号',
   // —— 粘贴 Token 导入 ——
   accountImportOpen: '粘贴 Token 添加',
   accountImportHint: '粘贴 CodeBuddy 的 refresh_token。refresh_token 是长期凭证，是关键的那个——单独一个 access_token 会过期且无法续期。',
@@ -328,7 +329,8 @@ export const zh: Record<CodeBuddySettingsKey, string> = {
   accountImportFailed: '添加失败：{message}',
   accountImportNeedRefresh: '请先粘贴 refresh_token。',
   accountImportStoredNote: '验证不通过则不会保存任何内容。',
-  accountCardNoAccounts: '暂无账号。点击上方扫码登录，添加你的第一个 CodeBuddy 账号。',
+  accountCardNoAccounts: '暂无账号。点击下方按钮登录并添加第一个 CodeBuddy 账号。',
+  statsTrendOther: '其他',
   accountCardSetActive: '设为当前',
   accountCardActive: '当前',
   accountCardMore: '更多账号操作',
