@@ -1,24 +1,850 @@
-/* Plugin card chrome — mirrors the host's own PluginCard.module.css
-   (@deepseek-ai/dsh-client-ui-settings-plugins) rule for rule, so the
-   CodeBuddy card reads as part of the Plugin configuration card list.
-   Class names follow the host sheet's vocabulary; only names this card
-   adds beyond the host sheet (bodyRow, statusDot…) are plugin-local. */
+/* Plugin surfaces styled to the host's own settings vocabulary.
+ *
+ * Every value here is copied from the DSH 0.3 settings shell and its shipped
+ * sections (`ui-settings` / `ui-settings-general` / `ui-settings-account`):
+ *
+ * - card: 0.5px settings-card stroke, radius-xl, settings-card fill, 12/16 inset
+ * - row: 40px floor, 16px gutter, hairline divider between rows
+ * - secondary button: 36px, 0.5px border-l3, radius-md, hover interactive-bg
+ * - primary button: button-primary fill/hover, label-primary-foreground
+ * - text: 13px/22px body, 12px/18px hints, 14px/22px row titles
+ * - progress: 6px track in bg-skeleton, brand fill
+ *
+ * Only theme tokens are used; no literal palette. Legacy class names kept from
+ * the previous sheet are restyled in place so every component keeps working.
+ */
 
-.card {
+/* ---- Page section: the shared configuration body ------------------------- */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  /* Container queries below measure the content column (the settings options
+   * column is ~588px inside an 824px panel), not the viewport. */
+  container-type: inline-size;
+}
+
+/* A titled group inside the section: caption above its card, native style. */
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* Tab panel body: groups stack with the section rhythm. */
+.panelStack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  /* Chart ramp: every step is a theme token (or a mix of two), so the chart
+   * follows light/dark instead of resolving to fixed fallback hex. */
+  --cb-chart-1: var(--dsw-alias-brand-primary);
+  --cb-chart-2: var(--dsw-alias-state-success-primary);
+  --cb-chart-3: var(--dsw-alias-state-business-primary);
+  --cb-chart-4: var(--dsw-alias-state-warn-primary);
+  --cb-chart-5: var(--dsw-alias-state-error-primary);
+  --cb-chart-6: color-mix(in srgb, var(--dsw-alias-brand-primary) 65%, var(--dsw-alias-state-business-primary));
+  --cb-chart-7: color-mix(in srgb, var(--dsw-alias-state-success-primary) 65%, var(--dsw-alias-state-business-primary));
+  --cb-chart-8: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 60%, var(--dsw-alias-brand-primary));
+}
+
+/* A vertical stack of free-form blocks inside one card. */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* Legacy alias: the old card body heading. */
+/* ---- Cards --------------------------------------------------------------- */
+
+.card,
+.statsPanelCard,
+.statsSummaryGrid {
+  min-width: 0;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+/* Padding for a card that holds free-form content (not divided rows). */
+.cardPadded {
+  padding: 12px 16px;
+}
+
+/* One row inside a divided card. */
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+  padding: 8px 16px;
+  box-sizing: border-box;
+}
+
+.row + .row {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+/* Text column inside a switch/choice row. */
+.rowText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rowTitle {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-primary);
+}
+
+.rowHint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.cardCaption {
+  padding: 10px 16px 2px;
+}
+
+/* ---- Buttons ------------------------------------------------------------- */
+
+.button,
+.buttonSecondary,
+.refresh {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 14px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .button:hover:not(:disabled),
+  .buttonSecondary:hover:not(:disabled),
+  .refresh:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.button:disabled,
+.buttonSecondary:disabled,
+.refresh:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.button:focus-visible,
+.buttonSecondary:focus-visible,
+.refresh:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.buttonPrimary,
+.choiceSave {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 16px;
+  border: 0.5px solid transparent;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .buttonPrimary:hover:not(:disabled),
+  .choiceSave:hover:not(:disabled) {
+    background: var(--dsw-alias-button-primary-hover);
+  }
+}
+
+.buttonPrimary:disabled,
+.choiceSave:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.buttonPrimary:focus-visible,
+.choiceSave:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+/* Compact variant for dense rows and inline actions. */
+.buttonCompact {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+/* Icon-only action (the account card's overflow menu). */
+.iconButton {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .iconButton:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.iconButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.iconButton:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.menuItem:focus-visible,
+.statsFilterItem:focus-visible,
+.statsRangeTab:focus-visible,
+.statsDetailTab:focus-visible,
+.accountCardViewAll:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+  border-radius: var(--dsw-radius-sm);
+}
+
+/* ---- Fields -------------------------------------------------------------- */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.fieldLabel {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.textarea,
+.select {
+  box-sizing: border-box;
+  width: 100%;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.select {
+  height: 32px;
+  padding: 0 10px;
+}
+
+.textarea {
+  min-height: 72px;
+  padding: 8px 10px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.select {
+  width: auto;
+  min-width: 180px;
+  padding-right: 6px;
+}
+
+.textarea:focus,
+.select:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.textarea::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* iOS zooms the page when a focused field is smaller than 16px. */
+@media (pointer: coarse) {
+  .textarea,
+  .select {
+    font-size: 16px;
+  }
+}
+
+.formGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.formActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+
+/* ---- Switch (host Switch.module.css spec) -------------------------------- */
+
+.switch {
+  box-sizing: border-box;
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-border-l3);
+  cursor: pointer;
+}
+
+.switch[aria-checked='true'] {
+  background: var(--dsw-alias-brand-primary);
+}
+
+.switch:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.switch:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.switchThumb {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-switch-thumb);
+  transition: transform 120ms ease;
+}
+
+.switch[aria-checked='true'] .switchThumb {
+  background: var(--dsw-alias-label-primary-foreground);
+  transform: translateX(16px);
+}
+
+/* ---- Checkboxes (native primitive spec) ---------------------------------- */
+
+.checkControl {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.checkbox,
+.choiceBox,
+.entriesCheckbox {
+  appearance: none;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-xs);
+  background: var(--dsw-alias-bg-layer-1);
+  cursor: inherit;
+}
+
+.checkMark {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: flex;
+  width: 12px;
+  height: 12px;
+  visibility: hidden;
+  pointer-events: none;
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.checkbox:checked + .checkMark,
+.choiceBox:checked + .checkMark,
+.entriesCheckbox:checked + .checkMark {
+  visibility: visible;
+}
+
+.checkbox:checked,
+.choiceBox:checked,
+.entriesCheckbox:checked {
+  border-color: var(--dsw-alias-button-primary-fill);
+  background: var(--dsw-alias-button-primary-fill);
+}
+
+.checkbox:focus-visible,
+.choiceBox:focus-visible,
+.entriesCheckbox:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+/* Forced colors must not lose the checked state to a background fill. */
+@media (forced-colors: active) {
+  .checkbox,
+  .choiceBox,
+  .entriesCheckbox {
+    appearance: auto;
+  }
+
+  .checkMark {
+    visibility: hidden;
+  }
+}
+
+/* ---- Identity row (sign-in state) ---------------------------------------- */
+
+.identityRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  min-width: 0;
+}
+
+.avatar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-skeleton);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.identityCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.identityName {
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.identityMeta {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- Tabs (settings sub-navigation) -------------------------------------- */
+
+.tabBar {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabBar::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  appearance: none;
+  flex: none;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  padding: 6px 10px 8px;
+  margin-bottom: -0.5px;
+  border-bottom: 2px solid transparent;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .tab:hover {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.tab:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: -2px;
+  border-radius: 6px 6px 0 0;
+}
+
+.tabActive {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  border-bottom-color: var(--dsw-alias-brand-primary);
+}
+
+/* ---- Empty state (native signedOut block) -------------------------------- */
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.emptyAvatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-skeleton);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.emptyDesc {
+  margin: 0;
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.emptyActions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* ---- Divided lists (models, offers, entries) ----------------------------- */
+
+.listCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  box-sizing: border-box;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.listRow + .listRow {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+@media (hover: hover) {
+  .listRow:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.listRowStatic,
+.listRowStatic:hover {
+  cursor: default;
+  background: none;
+}
+
+.listText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.listTitle {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.listHint {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.listMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: none;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* ---- Progress ------------------------------------------------------------ */
+
+.progressTrack {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-skeleton);
+}
+
+.progressFill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--dsw-alias-brand-primary);
+}
+
+/* ---- Chips --------------------------------------------------------------- */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 12%, transparent);
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.chipNeutral {
+  background: var(--dsw-alias-bg-skeleton);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.chipWarning {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.chipError {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 12%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* ---- Legacy body text ---------------------------------------------------- */
+
+.bodyText {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.bodyError {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.hintInline {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* ---- Composer dock preference + model selection (legacy containers) ------ */
+
+.quotaLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.choiceList {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.choiceRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  min-height: 44px;
+  box-sizing: border-box;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.choiceRow + .choiceRow {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.choiceRowDisabled,
+.choiceRowDisabled:hover {
+  cursor: default;
+  background: none;
+  opacity: 0.5;
+}
+
+.choiceName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--dsw-alias-label-primary);
+}
+
+.choiceMeta {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.choiceActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+/* ---- Card shell on the Plugins page -------------------------------------- */
+
+.cardShell {
   list-style: none;
   border: 0.5px solid var(--dsw-alias-border-l4);
-  border-radius: 16px;
-  background: var(--dsw-alias-bg-layer-3);
-  transition: border-color .16s, background .16s;
-}
-
-.card:hover {
-  border-color: var(--dsw-alias-label-dimmed);
-}
-
-/* An open card reads as the one being worked on, not merely taller. */
-.cardOpen {
+  border-radius: var(--dsw-radius-xl);
   background: var(--dsw-alias-bg-layer-2);
+  transition: border-color 0.16s;
+}
+
+@media (hover: hover) {
+  .cardShell:hover {
+    border-color: var(--dsw-alias-label-dimmed);
+  }
+}
+
+.cardShellOpen {
   border-color: var(--dsw-alias-label-dimmed);
 }
 
@@ -35,16 +861,14 @@
   align-items: center;
   gap: 12px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--dsw-radius-xl);
 }
 
 .header:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: -2px;
 }
 
-/* Name over description: the description is what tells two plugins apart, so
-   it gets its own line rather than trailing the name. */
 .headText {
   flex: 1;
   min-width: 0;
@@ -69,348 +893,71 @@
 .chevron {
   flex: none;
   color: var(--dsw-alias-label-tertiary);
-  transition: transform .16s;
+  transition: transform 0.16s;
 }
 
 .chevronOpen {
   transform: rotate(180deg);
 }
 
-.body {
+.cardBody {
   border-top: 0.5px solid var(--dsw-alias-border-l2);
   margin: 0 16px;
-  padding-bottom: 8px;
+  padding-bottom: 12px;
 }
 
-/* —— Plugin-local body content (account / credit / model offers) ——
-   These rows live inside the card body, so they reuse the host body's
-   inset margin instead of re-padding, and the alias-token vocabulary. */
-
-.bodyBlock {
-  margin: 12px 0 0;
-}
-
-.bodyRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.bodyText {
-  margin: 8px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.bodyError {
-  margin: 8px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-error);
-}
-
-.statusDot {
-  box-sizing: border-box;
-  display: inline-block;
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  corner-shape: round;
-}
-
-.statusDotSignedIn {
-  background: var(--dsw-alias-state-success-primary);
-}
-
-.statusDotError {
-  background: var(--dsw-alias-label-error);
-}
-
-.statusDotSignedOut {
-  background: var(--dsw-alias-label-dimmed);
-}
-
-.statusLine {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 22px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-primary);
-}
-
-/* The refresh button: the host cards' secondary capsule (Button .sm). */
-.refresh {
-  appearance: none;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  padding: 5px 14px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  cursor: pointer;
-  background: none;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.refresh:hover:not(:disabled) {
-  color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-label-dimmed);
-}
-
-.refresh:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.refresh:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
-}
-
-.quotaList {
-  margin: 12px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.quotaLabel {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.progressTrack {
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  corner-shape: round;
-  background: var(--dsw-alias-bg-layer-2);
-}
-
-.progressFill {
-  height: 100%;
-  border-radius: inherit;
-  background: var(--dsw-alias-brand-primary);
-}
-
-/* —— Enabled-model selection ——
-   A checkbox list over the live catalog. The rows are dense on purpose: the
-   roster runs to 15+ models, and the point of the control is to see the whole
-   list at once while deciding what to hide. */
-
-.choiceList {
-  margin: 8px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.choiceRow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 6px;
-  margin: 0 -6px;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.choiceRow:hover {
-  background: var(--dsw-alias-bg-layer-3);
-}
-
-.choiceRowDisabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-.choiceRowDisabled:hover {
-  background: none;
-}
-
-.choiceBox {
-  flex: none;
-  margin: 0;
-  width: 14px;
-  height: 14px;
-  accent-color: var(--dsw-alias-brand-primary);
-}
-
-.choiceName {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--dsw-alias-label-primary);
-}
-
-.choiceMeta {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  color: var(--dsw-alias-label-tertiary);
-}
-
-/* The save row reuses the refresh capsule's vocabulary; the primary action is
-   filled so a pending selection reads as an unsaved change. */
-.choiceActions {
-  margin: 12px 0 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.choiceSave {
-  appearance: none;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 5px 14px;
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.5;
-  cursor: pointer;
-  background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-primary-foreground, #fff);
-}
-
-.choiceSave:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.choiceSave:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.choiceSave:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 2px;
-}
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 8px;
-  border-radius: 999px;
-  corner-shape: round;
-  font-size: 11px;
-  line-height: 17px;
-  font-weight: 500;
-  white-space: nowrap;
-  background: var(--dsw-alias-state-success-subtle, rgba(34, 160, 107, 0.12));
-  color: var(--dsw-alias-state-success-primary, #22a06b);
-}
-
-/* —— Horizontal tab bar ——
-   The card body opens with a row of tabs (账号管理 / 可选模型 / 积分统计 /
-   剩余积分); the active tab's panel renders below. */
-
-.tabBar {
-  display: flex;
-  gap: 2px;
-  margin: 0 0 12px;
-  padding-bottom: 1px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-  overflow-x: auto;
-}
-
-.tab {
-  appearance: none;
-  border: 0;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-  padding: 7px 12px;
-  border-radius: 8px 8px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
-  white-space: nowrap;
-  position: relative;
-}
-
-.tab:hover {
-  color: var(--dsw-alias-label-primary);
-}
-
-.tab:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: -2px;
-}
-
-.tabActive {
-  color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-}
-
-.tabActive::after {
-  content: '';
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--dsw-alias-brand-primary);
-}
-
-/* —— Account card grid (workbuddy-switch style) ——
-   Two columns so one account never fills the row; very narrow containers
-   (media query) fall back to a single column. */
+/* ---- Account grid -------------------------------------------------------- */
 
 .accountGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 12px;
-  margin-top: 12px;
+  margin-top: 4px;
 }
 
-@media (max-width: 520px) {
+@container (max-width: 620px) {
   .accountGrid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.accountToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.toolbarActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .accountCard {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 14px;
-  background: var(--dsw-alias-bg-layer-2);
-  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
 }
 
 .accountCardHeader {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 12px 16px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-3);
+  /* The card cannot clip (its overflow menu escapes the box), so the tinted
+   * header rounds its own top corners to match the card. */
+  border-radius: var(--dsw-radius-xl) var(--dsw-radius-xl) 0 0;
 }
 
 .accountCardActiveHeader {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 6%, var(--dsw-alias-bg-layer-3));
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, transparent);
 }
 
 .accountAvatar {
@@ -418,21 +965,23 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 32px;
+  height: 32px;
   border-radius: 50%;
-  font-size: 15px;
+  corner-shape: round;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--dsw-alias-label-primary-foreground, #fff);
-  background: var(--dsw-alias-brand-primary);
+  line-height: 1;
+  background: var(--dsw-alias-bg-skeleton);
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .accountCardName {
   min-width: 0;
   flex: 1;
   font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
+  font-weight: 500;
+  line-height: 22px;
   color: var(--dsw-alias-label-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -443,45 +992,48 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .accountCardBody {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
+  gap: 12px;
+  padding: 12px 16px;
 }
 
 .accountCardCreditRow {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .accountCardCreditTotal {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1;
+  font-size: 18px;
+  font-weight: 510;
+  line-height: 28px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
   color: var(--dsw-alias-label-primary);
 }
 
 .accountCardCreditMeta {
   font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
 
 .accountCardCreditUpdated {
   margin-left: auto;
   font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
   white-space: nowrap;
 }
 
 .accountCardSectionLabel {
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
   color: var(--dsw-alias-label-tertiary);
 }
@@ -496,12 +1048,14 @@
   align-items: center;
   gap: 8px;
   font-size: 12px;
+  line-height: 18px;
 }
 
 .accountCardResourceRemain {
-  padding: 2px 8px;
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-3);
+  padding: 1px 8px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--dsw-alias-bg-skeleton);
   font-variant-numeric: tabular-nums;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
@@ -521,11 +1075,11 @@
 }
 
 .accountCardResourceExpirySoon {
-  color: var(--dsw-alias-state-warning-primary, #d97706);
+  color: var(--dsw-alias-state-warn-primary);
 }
 
 .accountCardResourceExpiryExpired {
-  color: var(--dsw-alias-label-error);
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .accountCardViewAll {
@@ -537,21 +1091,24 @@
   padding: 0;
   width: fit-content;
   font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
   color: var(--dsw-alias-brand-primary);
   text-align: left;
 }
 
-.accountCardViewAll:hover {
-  color: var(--dsw-alias-brand-primary-hover, var(--dsw-alias-brand-primary));
-  text-decoration: underline;
+@media (hover: hover) {
+  .accountCardViewAll:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 .accountCardFooter {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 14px;
+  padding: 10px 16px;
   border-top: 0.5px solid var(--dsw-alias-border-l2);
 }
 
@@ -561,34 +1118,99 @@
   gap: 6px;
   padding: 3px 10px;
   border-radius: 999px;
+  corner-shape: round;
   font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
   color: var(--dsw-alias-brand-primary);
   background: color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent);
-  border: 0.5px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 25%, transparent);
 }
 
 .accountCardCheckInOk {
   font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
-  color: var(--dsw-alias-state-success-primary, #22a06b);
+  color: var(--dsw-alias-state-success-primary);
 }
 
 .accountCardCheckInFail {
   font-size: 12px;
-  color: var(--dsw-alias-label-error);
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
 }
 
-/* —— Statistics panel —— */
+/* Overflow menu on an account card (native menu surface). */
+.menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 50;
+  min-width: 160px;
+  padding: 4px;
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #fff));
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.16)), 0 0 0 0.5px var(--dsw-alias-border-l1);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.menuItem {
+  appearance: none;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm);
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+  text-align: left;
+}
+
+@media (hover: hover) {
+  .menuItem:hover:not(:disabled) {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.menuItem:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menuItemDanger {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+@media (hover: hover) {
+  .menuItemDanger:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+    color: var(--dsw-alias-state-error-primary);
+  }
+}
+
+.menuError {
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* ---- Statistics ---------------------------------------------------------- */
 
 .statsSummaryGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 14px;
   overflow: hidden;
-  margin-top: 12px;
+  margin-top: 0;
 }
 
 .statsMetric {
@@ -596,9 +1218,27 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 2px;
   padding: 14px 8px;
   text-align: center;
+}
+
+.statsMetric + .statsMetric {
+  border-left: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+@container (max-width: 620px) {
+  .statsSummaryGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .statsMetric:nth-child(2n+1) {
+    border-left: 0;
+  }
+
+  .statsMetric:nth-child(n+3) {
+    border-top: 0.5px solid var(--dsw-alias-border-l2);
+  }
 }
 
 .statsMetricLabel {
@@ -606,68 +1246,76 @@
   align-items: center;
   gap: 4px;
   font-size: 12px;
-  font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .statsMetricValue {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.1;
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 510;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
   color: var(--dsw-alias-label-primary);
 }
 
 .statsPanelCard {
-  margin-top: 12px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
-  border-radius: 14px;
-  padding: 12px 14px;
-  background: var(--dsw-alias-bg-layer-2);
+  padding: 12px 16px;
+  margin-top: 0;
 }
 
 .statsPanelHeader {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
 }
 
 .statsPanelTitle {
   font-size: 13px;
-  font-weight: 600;
+  line-height: 22px;
+  font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
 
-.statsRangeTabs {
+.statsRangeTabs,
+.statsDetailTabs {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-3);
+  border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-skeleton);
+  width: fit-content;
 }
 
-.statsRangeTab {
+.statsRangeTab,
+.statsDetailTab {
   appearance: none;
   border: 0;
   background: none;
   font: inherit;
   cursor: pointer;
-  padding: 4px 8px;
-  border-radius: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-sm);
   font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
 }
 
-.statsRangeTab:hover {
-  color: var(--dsw-alias-label-primary);
+@media (hover: hover) {
+  .statsRangeTab:hover,
+  .statsDetailTab:hover {
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
-.statsRangeTabActive {
-  background: var(--dsw-alias-bg-layer-2);
+.statsRangeTabActive,
+.statsDetailTabActive {
+  background: var(--dsw-alias-settings-card-fill);
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
@@ -676,8 +1324,7 @@
 .statsModelRows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 12px;
 }
 
 .statsModelRow {
@@ -686,10 +1333,9 @@
 
 .statsModelRowHead {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
+  gap: 12px;
 }
 
 .statsModelRowName {
@@ -697,52 +1343,22 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 500;
+  font-size: 13px;
+  line-height: 20px;
   color: var(--dsw-alias-label-primary);
 }
 
 .statsModelRowMeta {
   white-space: nowrap;
   color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
 
 .statsModelRowMeta strong {
   color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-}
-
-.statsDetailTabs {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-layer-3);
-  margin-top: 8px;
-  width: fit-content;
-}
-
-.statsDetailTab {
-  appearance: none;
-  border: 0;
-  background: none;
-  font: inherit;
-  cursor: pointer;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 12px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.statsDetailTab:hover {
-  color: var(--dsw-alias-label-primary);
-}
-
-.statsDetailTabActive {
-  background: var(--dsw-alias-bg-layer-2);
-  color: var(--dsw-alias-label-primary);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
 }
 
 .statsTableWrap {
@@ -754,13 +1370,14 @@
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+  line-height: 18px;
 }
 
 .statsTable th {
   text-align: left;
   padding: 6px 8px;
   font-weight: 500;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-label-tertiary);
   border-bottom: 0.5px solid var(--dsw-alias-border-l2);
   white-space: nowrap;
 }
@@ -783,52 +1400,60 @@
 
 .statsAlert {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  flex-wrap: wrap;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
-  background: var(--dsw-alias-bg-layer-3);
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+  border: 0.5px solid var(--dsw-alias-border-l3);
 }
 
 .statsAlertWarning {
-  color: var(--dsw-alias-state-warning-primary, #b45309);
-  background: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #b45309) 8%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-state-warning-primary, #b45309) 25%, transparent);
+  color: var(--dsw-alias-state-warn-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 8%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 25%, transparent);
 }
 
 .statsAlertError {
-  color: var(--dsw-alias-label-error);
-  background: color-mix(in srgb, var(--dsw-alias-label-error) 8%, transparent);
-  border-color: color-mix(in srgb, var(--dsw-alias-label-error) 25%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 8%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 25%, transparent);
 }
 
-/* —— Statistics account filter (workbuddy-switch style dropdown) —— */
+/* ---- Statistics account filter ------------------------------------------ */
 
 .statsFilterButton {
   appearance: none;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  padding: 4px 10px;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
-  background: none;
-  color: var(--dsw-alias-label-secondary);
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 200px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
 }
 
-.statsFilterButton:hover {
-  color: var(--dsw-alias-label-primary);
-  border-color: var(--dsw-alias-label-dimmed);
+@media (hover: hover) {
+  .statsFilterButton:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.statsFilterButton:focus-visible {
+  outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
 }
 
 .statsFilterMenu {
@@ -840,12 +1465,12 @@
   max-height: 280px;
   overflow-y: auto;
   padding: 4px;
-  border-radius: 10px;
-  font-size: 12px;
+  border-radius: var(--dsw-radius-md);
+  font-size: 13px;
   line-height: 20px;
   color: var(--dsw-alias-label-secondary);
   background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #fff));
-  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.16)), 0 0 0 1px var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.06));
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.16)), 0 0 0 0.5px var(--dsw-alias-border-l1);
 }
 
 .statsFilterItem {
@@ -858,16 +1483,19 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 8px;
-  border-radius: 6px;
-  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: var(--dsw-radius-sm);
+  font-size: 13px;
+  line-height: 20px;
   color: var(--dsw-alias-label-secondary);
   text-align: left;
 }
 
-.statsFilterItem:hover {
-  background: var(--dsw-alias-bg-layer-3);
-  color: var(--dsw-alias-label-primary);
+@media (hover: hover) {
+  .statsFilterItem:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+  }
 }
 
 .statsFilterCheck {
@@ -876,7 +1504,7 @@
   font-weight: 600;
 }
 
-/* —— Stacked chart legend —— */
+/* ---- Stacked chart ------------------------------------------------------- */
 
 .statsChartLegend {
   display: flex;
@@ -885,6 +1513,7 @@
   gap: 12px;
   margin-top: 10px;
   font-size: 12px;
+  line-height: 18px;
   color: var(--dsw-alias-label-secondary);
 }
 
@@ -900,8 +1529,6 @@
   border-radius: 2px;
 }
 
-/* —— Stacked chart hover tooltip (workbuddy-switch style) —— */
-
 .statsChartTooltip {
   position: absolute;
   top: 6px;
@@ -910,24 +1537,26 @@
   min-width: 170px;
   max-width: 260px;
   padding: 8px 10px;
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-md);
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
   background: var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #fff));
-  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.18)), 0 0 0 1px var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.06));
+  box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.18)), 0 0 0 0.5px var(--dsw-alias-border-l1);
   pointer-events: none;
 }
 
 .statsChartTooltipTitle {
   font-size: 12px;
-  font-weight: 600;
+  line-height: 18px;
+  font-weight: 500;
   color: var(--dsw-alias-label-primary);
   margin-bottom: 4px;
 }
 
 .statsChartTooltipTotal {
   font-size: 11px;
+  line-height: 17px;
   color: var(--dsw-alias-label-tertiary);
   margin-bottom: 6px;
 }
@@ -954,86 +1583,67 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* ---- Sidebar `main` panel (#17) -------------------------------------------
- * The host renders a keyed `main` entry with no chrome of its own, so the panel
- * supplies its own masthead. Values follow the card's own header so the page
- * reads as the same surface, only wider.
- */
-.panel {
+/* ---- Sidebar `main` panel ------------------------------------------------ */
+
+.panelPage {
   height: 100%;
   overflow: auto;
-  padding: 16px 24px 32px;
+  padding: 32px clamp(24px, 4vw, 48px) 48px;
   box-sizing: border-box;
+}
+
+.panelPage > * {
+  width: 100%;
+  max-width: 960px;
+  margin-inline: auto;
 }
 
 .panelMasthead {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding-bottom: 12px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid var(--dsw-alias-divider);
+  margin-bottom: 8px;
 }
 
 .panelBack {
-  appearance: none;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: var(--dsw-alias-label-secondary);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px 4px 4px;
-  margin-left: -4px;
-  border-radius: 8px;
   flex: none;
-}
-
-.panelBack:hover {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-secondary);
-}
-
-.panelBack:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: -2px;
+  gap: 4px;
+  padding: 0 10px 0 8px;
 }
 
 .panelTitle {
   margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--dsw-alias-label-primary);
   min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* ---- Panel tabs (config / entries) ---- */
-
-/* ---- Entries tab ---- */
+/* ---- Entries tab --------------------------------------------------------- */
 
 .entries {
-  padding: 0 20px 24px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+  min-width: 0;
 }
 
 .entriesLoading {
-  padding: 16px 20px;
+  padding: 12px 0;
   font-size: 13px;
-  color: var(--dsw-alias-label-secondary, #666);
+  line-height: 22px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .entriesIntro {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--dsw-alias-label-secondary, #666);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
 }
 
 .entriesList {
@@ -1042,7 +1652,10 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+  overflow: hidden;
 }
 
 .entriesRow {
@@ -1050,25 +1663,30 @@
   padding: 0;
 }
 
+.entriesRow + .entriesRow {
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
 .entriesLabel {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  min-height: 44px;
+  box-sizing: border-box;
   cursor: pointer;
 }
 
-.entriesLabel:hover {
-  background: var(--dsw-alias-bg-l2, rgba(0, 0, 0, 0.03));
+@media (hover: hover) {
+  .entriesLabel:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
-.entriesCheckbox {
-  margin-top: 2px;
-  width: 16px;
-  height: 16px;
-  flex: none;
-  cursor: pointer;
+.entriesLabelLocked,
+.entriesLabelLocked:hover {
+  cursor: default;
+  background: none;
 }
 
 .entriesText {
@@ -1076,50 +1694,50 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1;
 }
 
 .entriesTitle {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-primary, #111);
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
 }
 
 .entriesHint {
   font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-secondary, #666);
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.entriesLocked {
+  margin-left: 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 17px;
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-skeleton);
+  vertical-align: 1px;
 }
 
 .entriesError {
   margin: 0;
   font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-label-error, #c62828);
+  line-height: 18px;
+  color: var(--dsw-alias-state-error-primary);
 }
 
 .entriesSaved {
   margin: 0;
   font-size: 12px;
-  line-height: 1.5;
-  color: var(--dsw-alias-state-success-primary, #2e7d32);
+  line-height: 18px;
+  color: var(--dsw-alias-state-success-primary);
 }
 
 .entriesNote {
   margin: 0;
   font-size: 12px;
-  line-height: 1.6;
-  color: var(--dsw-alias-label-secondary, #666);
-  padding-top: 4px;
-  border-top: 1px solid var(--dsw-alias-border-l3, rgba(0, 0, 0, 0.08));
-}
-
-.entriesLocked {
-  margin-left: 6px;
-  padding: 0 6px;
-  font-size: 11px;
-  line-height: 16px;
-  border-radius: 4px;
-  color: var(--dsw-alias-label-secondary, #666);
-  background: var(--dsw-alias-bg-l2, rgba(0, 0, 0, 0.06));
-  vertical-align: 1px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
 }

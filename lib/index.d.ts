@@ -584,14 +584,14 @@ declare class CodeBuddyCredentialStore {
 type CodeBuddyModelInfo = CodeBuddyUpstreamModel;
 /**
  * Static CLI models observed on the CN endpoint (re-verified against the live
- * catalog 2026-09-01, including the thinking-effort and billing metadata). The
+ * catalog 2026-12-14, including the thinking-effort and billing metadata). The
  * upstream refresh replaces this list at startup; it exists so the provider
  * registers with a usable catalog even while the first fetch is in flight or
  * offline.
  *
- * The list tracks the `cli` agent's model roster exactly: the 15 models the
- * desktop CLI offers. Reasoning metadata is taken verbatim from the live
- * endpoint — each model's supported effort set and whether thinking can be
+ * The list tracks the `cli` agent's model roster exactly: the 18 models the
+ * installed CodeBuddy CLI offers. Reasoning metadata is taken verbatim from the
+ * live endpoint — each model's supported effort set and whether thinking can be
  * disabled — and the `free` flag follows the upstream `x0.00` credits marker.
  */
 declare const FALLBACK_CODEBUDDY_MODELS: readonly CodeBuddyModelInfo[];

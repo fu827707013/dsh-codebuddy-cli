@@ -166,6 +166,36 @@ describe('CodeBuddyUpstreamClient.fetchCredits', () => {
     expect(credits.accounts[1]).toMatchObject({ packageName: 'pkg-b', remain: 60, size: 200, total: 200, used: 0, expired: false, expiringSoon: false })
   })
 
+  it('counts only credit-unit packages, not resource points (#23)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => fakeResponse(billingEnvelope([
+      { PackageName: 'Buddy AI个人拉新权益包', CycleCapacitySize: 1500, CycleCapacityRemain: 1500, CapacityUnit: 'credits' },
+      { PackageName: 'Buddy AI个人国内运营裂变包', CycleCapacitySize: 100, CycleCapacityRemain: 100, CapacityUnit: 'credits' },
+      { PackageName: 'Buddy AI个人体验版', CycleCapacitySize: 500, CycleCapacityRemain: 500, CapacityUnit: 'credits' },
+      {
+        PackageName: 'Buddy AI体验版资源点包', CycleCapacitySize: 15000, CycleCapacityRemain: 15000,
+        CapacityUnit: 'point', ProductName: 'WorkBuddy&CodeBuddy',
+      },
+    ]))))
+
+    const credits = await new CodeBuddyUpstreamClient().fetchCredits(CREDENTIAL)
+    expect(credits.total).toBe(2100)
+    expect(credits.accounts).toHaveLength(3)
+    expect(credits.accounts.map(account => account.packageName)).not.toContain('Buddy AI体验版资源点包')
+  })
+
+  it('normalizes the unit, falls back to OriginUnit, and accepts an absent unit', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => fakeResponse(billingEnvelope([
+      { PackageName: 'upper', CycleCapacitySize: 10, CycleCapacityRemain: 10, CapacityUnit: ' CREDITS ' },
+      { PackageName: 'origin', CycleCapacitySize: 20, CycleCapacityRemain: 20, OriginUnit: 'credit' },
+      { PackageName: 'legacy', CycleCapacitySize: 30, CycleCapacityRemain: 30 },
+      { PackageName: 'points', CycleCapacitySize: 99, CycleCapacityRemain: 99, CapacityUnit: ' POINT ' },
+    ]))))
+
+    const credits = await new CodeBuddyUpstreamClient().fetchCredits(CREDENTIAL)
+    expect(credits.accounts.map(account => account.packageName)).toEqual(['upper', 'origin', 'legacy'])
+    expect(credits.total).toBe(60)
+  })
+
   it('selects cycle remain when size > 0 (first branch)', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => fakeResponse(billingEnvelope([
       { PackageName: 'pkg', CycleCapacitySize: 100, CycleCapacityRemain: 30, CapacityRemain: 999 },

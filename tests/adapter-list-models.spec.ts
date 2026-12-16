@@ -22,8 +22,8 @@ function adapter(enabled: readonly string[] | undefined) {
 
 describe('enabled models on the adapter offer surface', () => {
   it('narrows to the saved allowlist against an upstream catalog', async () => {
-    const models = await adapter(['glm-5.3', 'hy4-preview']).adapter.listModels('codebuddy-cli')
-    expect(models.map(model => model.id)).toEqual(['hy4-preview', 'glm-5.3'])
+    const models = await adapter(['glm-5.3', 'hy4std']).adapter.listModels('codebuddy-cli')
+    expect(models.map(model => model.id)).toEqual(['hy4std', 'glm-5.3'])
   })
 
   it('serves nothing when the saved allowlist has gone entirely stale', async () => {

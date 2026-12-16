@@ -49,6 +49,7 @@ describe('CodeBuddy Host settings integration', () => {
   it('exposes the provider directory entry, the settings section, and the fallback model list', async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-codebuddy-cli-settings-'))
     vi.stubEnv('DSH_HOME', root)
+    vi.stubEnv('CODEBUDDY_CLI_AUTH_FILE', join(root, 'missing-cli-auth.info'))
     const ctx = new Context()
     context = ctx
     await ctx.plugin(LlmRuntime)
@@ -76,7 +77,8 @@ describe('CodeBuddy Host settings integration', () => {
     expect(models.map(model => model.id)).toContain('deepseek-v4-pro')
     // The fallback catalog tracks the live `cli` roster, including the newer
     // models the CLI offers that older builds lacked.
-    expect(models.map(model => model.id)).toContain('hy4-preview')
+    expect(models.map(model => model.id)).toContain('hy4std')
+    expect(models.map(model => model.id)).toContain('glm-5.4')
     expect(models.map(model => model.id)).toContain('glm-5.3')
 
     // The billing rate rides the display name (and the advisory description)
@@ -87,7 +89,7 @@ describe('CodeBuddy Host settings integration', () => {
     // the billing rate and the declared promo badges ride the name itself;
     // description stays untouched everywhere.
     expect(byId.get('glm-5.2')?.name).toBe('GLM-5.2 · x0.79 · 夜间折扣')
-    expect(byId.get('glm-5.1')?.name).toBe('GLM-5.1 · x0.79')
+    expect(byId.get('glm-5.3')?.name).toBe('GLM-5.3 · x0.69')
     expect(byId.get('auto')?.name).toBe('Auto')
     expect(byId.get('glm-5.2')?.description).toBeUndefined()
     expect(byId.get('glm-5.3')?.description).toBeUndefined()
@@ -107,10 +109,10 @@ describe('CodeBuddy Host settings integration', () => {
     expect(flashResolved.reasoning?.efforts.map(effort => effort.id).sort()).toEqual(['high', 'low', 'max'])
 
     // Image modalities follow the per-model catalog flag (fallback list here):
-    // image-capable entries expose `image`, glm-5.1 stays text-only.
+    // every current `cli` model is image-capable.
     const modalities = new Map(models.map(model => [model.id, model.inputModalities]))
     expect(modalities.get('auto')).toContain('image')
-    expect(modalities.get('glm-5.1')).toEqual(['text'])
+    expect(modalities.get('glm-5.3')).toContain('image')
 
     // A settings write validates against the schema and persists.
     await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { authFile: '/tmp/other-codebuddy.info' })
@@ -121,6 +123,7 @@ describe('CodeBuddy Host settings integration', () => {
   it('serves the fallback roster until upstream arrives and keeps dispatch whole', async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-codebuddy-cli-models-'))
     vi.stubEnv('DSH_HOME', root)
+    vi.stubEnv('CODEBUDDY_CLI_AUTH_FILE', join(root, 'missing-cli-auth.info'))
     const ctx = new Context()
     context = ctx
     await ctx.plugin(LlmRuntime)
@@ -146,8 +149,8 @@ describe('CodeBuddy Host settings integration', () => {
 
     // Dispatch is unaffected: a session pinned to a de-selected model still
     // resolves, so unchecking a model never breaks work already in flight.
-    const resolved = await ctx.llm.resolveModelInfo('codebuddy-cli', 'kimi-k2.6')
-    expect(resolved.id).toBe('kimi-k2.6')
+    const resolved = await ctx.llm.resolveModelInfo('codebuddy-cli', 'kimi-k3-1')
+    expect(resolved.id).toBe('kimi-k3-1')
 
     // Clearing the selection restores the whole roster.
     await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: [] })

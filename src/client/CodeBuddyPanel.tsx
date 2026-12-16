@@ -2,14 +2,12 @@
  * Sidebar panel page: the CodeBuddy configuration rendered as a full `main`
  * panel rather than a settings dialog.
  *
- * Why this exists (issue #17): the Plugins-page card and the old
- * `settings.plugins.tab` registration both depend on slots whose declaring
- * package can be disabled by a third-party bundle. On a deployment that turns
- * `ui-settings-plugins` off — a real, shipped configuration — neither slot is
- * ever declared, so `slots.inject` never runs its callback and the card is
- * unreachable with no error at all. `sidebar.panellist` is declared by
- * `ui-sidebar`, and `main` by `ui-layout`; both are host modules a bundle has no
- * reason to disable, so this route survives.
+ * Why this exists (issue #17): the Plugins-page card and the old settings
+ * plugin tab depended on slots that a deployment could leave undeclared, so
+ * `slots.inject` never ran and the card was unreachable with no error at all.
+ * DSH 0.3 removed the old plugin tab entirely. `sidebar.panellist` is declared
+ * by `ui-sidebar`, and `main` by `ui-layout`; both are host modules a bundle
+ * has no reason to disable, so this route survives as an independent entry.
  *
  * Clicking the sidebar row is handled by the HOST (`ui-sidebar` calls
  * `layout.selectPanel(id)` itself). Getting back out is NOT: the host's
@@ -22,6 +20,7 @@
 import { CodeBuddyConfigBody } from './CodeBuddyPluginCard.tsx'
 import type { CodeBuddyPluginCardInjected } from './CodeBuddyPluginCard.tsx'
 import css from './CodeBuddyPluginCard.module.css'
+import { ChevronLeft, cx } from './ui.tsx'
 
 /** Injected face of the `main` panel entry registered in `index.tsx`. */
 export interface CodeBuddyPanelInjected {
@@ -46,18 +45,16 @@ export interface CodeBuddyPanelInjected {
 export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
   if (t === undefined) throw new Error('CodeBuddy panel requires its translation function')
   return (
-    <div className={css.panel}>
+    <div className={css.panelPage}>
       <div className={css.panelMasthead}>
         {close === undefined ? null : (
           <button
             type="button"
-            className={css.panelBack}
+            className={cx(css.button, css.buttonCompact, css.panelBack)}
             onClick={close}
             aria-label={t('backToConversation')}
           >
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">
-              <path d="M10 3.5 5.5 8l4.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            <ChevronLeft />
             <span>{t('backToConversation')}</span>
           </button>
         )}
@@ -77,11 +74,9 @@ export function CodeBuddyPanel({ t, close }: Partial<CodeBuddyPanelInjected>) {
  */
 export function CodeBuddySettingsPage({ t }: Partial<CodeBuddyPanelInjected>) {
   if (t === undefined) throw new Error('CodeBuddy settings page requires its translation function')
-  return (
-    <div className={css.panel}>
-      <CodeBuddyConfigBody t={t} />
-    </div>
-  )
+  // The settings shell already pads its content column, so the page adds no
+  // second inset: the shared section owns its vertical rhythm only.
+  return <CodeBuddyConfigBody t={t} />
 }
 
 /**

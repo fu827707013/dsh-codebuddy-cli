@@ -56,8 +56,8 @@ describe('filterEnabledModels', () => {
   })
 
   it('narrows the real fallback roster', () => {
-    const kept = filterEnabledModels(FALLBACK_CODEBUDDY_MODELS, ['glm-5.3', 'hy4-preview'])
-    expect(kept.map(entry => entry.id)).toEqual(['hy4-preview', 'glm-5.3'])
+    const kept = filterEnabledModels(FALLBACK_CODEBUDDY_MODELS, ['glm-5.3', 'hy4std', 'glm-5.4'])
+    expect(kept.map(entry => entry.id)).toEqual(['hy4std', 'glm-5.4', 'glm-5.3'])
   })
 })
 

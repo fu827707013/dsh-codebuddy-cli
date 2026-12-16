@@ -35,26 +35,11 @@ import type {
 } from '../status-paths.ts'
 import type { CodeBuddySettingsKey } from './locales.ts'
 import css from './CodeBuddyPluginCard.module.css'
+import { UserGlyph } from './ui.tsx'
 
 /** Localized copy injected by the browser-plugin registration. */
 export interface AccountCardInjected {
   t: (key: CodeBuddySettingsKey, params?: Record<string, unknown>) => string
-}
-
-/** Avatar color tones (deterministic from the display name). */
-const AVATAR_TONES = [
-  'rgba(16, 185, 129, 0.14)',
-  'rgba(139, 92, 246, 0.14)',
-  'rgba(14, 165, 233, 0.14)',
-  'rgba(245, 158, 11, 0.14)',
-  'rgba(244, 63, 94, 0.14)',
-  'rgba(13, 148, 136, 0.14)',
-]
-
-function avatarTone(name: string): string {
-  let hash = 0
-  for (let i = 0; i < name.length; i += 1) hash = (hash * 31 + name.charCodeAt(i)) >>> 0
-  return AVATAR_TONES[hash % AVATAR_TONES.length] as string
 }
 
 function cx(...names: Array<string | undefined>): string {
@@ -125,39 +110,22 @@ function ResourceBar({ resource, t }: {
       </div>
       <div className={css.progressTrack} style={{ marginTop: 4 }} role="progressbar" aria-label={resource.packageName}
         aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-        <div className={css.progressFill} style={{ width: `${percent}%`, ...(resource.expiringSoon || resource.expired ? { background: 'var(--dsw-alias-state-warning-primary, #d97706)' } : {}) }} />
+        <div className={css.progressFill} style={{ width: `${percent}%`, ...(resource.expiringSoon || resource.expired ? { background: 'var(--dsw-alias-state-warn-primary, #d97706)' } : {}) }} />
       </div>
     </div>
   )
 }
 
-/** Small status chip (badge). */
+/** Small status chip (badge), styled by the shared token chips. */
 function Chip({ tone, children }: { tone: 'neutral' | 'success' | 'warning' | 'danger'; children: React.ReactNode }): React.ReactNode {
-  const style: CSSProperties = {
-    display: 'inline-flex',
-    alignItems: 'center',
-    gap: 3,
-    padding: '1px 8px',
-    borderRadius: 999,
-    fontSize: 11,
-    lineHeight: '17px',
-    fontWeight: 500,
-    whiteSpace: 'nowrap',
-  }
-  if (tone === 'success') {
-    style.background = 'color-mix(in srgb, var(--dsw-alias-state-success-primary, #22a06b) 12%, transparent)'
-    style.color = 'var(--dsw-alias-state-success-primary, #22a06b)'
-  } else if (tone === 'warning') {
-    style.background = 'color-mix(in srgb, var(--dsw-alias-state-warning-primary, #d97706) 12%, transparent)'
-    style.color = 'var(--dsw-alias-state-warning-primary, #d97706)'
-  } else if (tone === 'danger') {
-    style.background = 'color-mix(in srgb, var(--dsw-alias-label-error) 12%, transparent)'
-    style.color = 'var(--dsw-alias-label-error)'
-  } else {
-    style.background = 'var(--dsw-alias-bg-layer-3)'
-    style.color = 'var(--dsw-alias-label-secondary)'
-  }
-  return <span style={style}>{children}</span>
+  const toneClass = tone === 'success'
+    ? undefined
+    : tone === 'warning'
+      ? css.chipWarning
+      : tone === 'danger'
+        ? css.chipError
+        : css.chipNeutral
+  return <span className={cx(css.badge, toneClass)}>{children}</span>
 }
 
 /** Account card component. */
@@ -172,17 +140,45 @@ function AccountCard({ account, onChanged, t }: {
   const [menuError, setMenuError] = useState<string | undefined>(undefined)
   const [checkInNote, setCheckInNote] = useState<CodeBuddyCheckInOutcome | undefined>(undefined)
   const mounted = useRef(true)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const name = account.nickname ?? account.uid ?? t('accountCardUnnamed')
   const expired = account.expiresAtMs > 0 && account.expiresAtMs < Date.now()
   const resources = usableResources(account.credits)
   const visible = resources.slice(0, 2)
   const all = resources
-  const avatarStyle: CSSProperties = { background: avatarTone(name), color: 'var(--dsw-alias-label-primary)' }
 
   useEffect(() => {
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
+
+  // A menu inside a card closes on an outside press or Escape, like the host's
+  // own menus; without this the only way out was clicking the trigger again.
+  useEffect(() => {
+    if (!menuOpen) return
+    const onPointer = (event: PointerEvent): void => {
+      if (menuRef.current !== null && !menuRef.current.contains(event.target as Node)) setMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer, true)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
+
+  // The packages dialog dismisses on Escape as well as the backdrop.
+  useEffect(() => {
+    if (!resourcesOpen) return
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setResourcesOpen(false)
+    }
+    document.addEventListener('keydown', onKey)
+    return () => { document.removeEventListener('keydown', onKey) }
+  }, [resourcesOpen])
 
   const run = async (path: string, body: unknown): Promise<void> => {
     setBusy(true)
@@ -247,7 +243,7 @@ function AccountCard({ account, onChanged, t }: {
   return (
     <article className={css.accountCard}>
       <header className={cx(css.accountCardHeader, account.active ? css.accountCardActiveHeader : undefined)}>
-        <div className={css.accountAvatar} style={avatarStyle}>{name.charAt(0).toUpperCase()}</div>
+        <div className={css.accountAvatar} aria-hidden="true">{name.charAt(0).toUpperCase()}</div>
         <div style={{ minWidth: 0, flex: 1 }}>
           <h3 className={css.accountCardName} title={name}>{name}</h3>
           <div className={css.accountCardChips}>
@@ -259,35 +255,29 @@ function AccountCard({ account, onChanged, t }: {
             {expired ? <Chip tone="danger">{t('accountCardTokenExpired')}</Chip> : null}
           </div>
         </div>
-        <div style={{ position: 'relative', flex: 'none' }}>
+        <div ref={menuRef} style={{ position: 'relative', flex: 'none' }}>
           <button
             type="button"
-            className={css.refresh}
+            className={css.iconButton}
             aria-label={t('accountCardMore')}
             title={t('accountCardMore')}
             onClick={() => { setMenuOpen(!menuOpen) }}
-            style={{ padding: '4px 8px' }}
           >
             ⋯
           </button>
           {menuOpen ? (
-            <div style={{
-              position: 'absolute', right: 0, top: 'calc(100% + 4px)', zIndex: 50,
-              minWidth: 150, padding: 4, borderRadius: 10,
-              background: 'var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #fff))',
-              boxShadow: 'var(--dsw-elevation-prominent, 0 8px 24px rgba(0,0,0,0.16)), 0 0 0 1px var(--dsw-alias-border-l1, rgba(0,0,0,0.06))',
-              fontSize: 12, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)',
-            }}>
-              <button type="button" disabled={busy} onClick={() => { setMenuOpen(false); void run(CODEBUDDY_SWITCH_ACCOUNT_PATH, { id: account.id }) }} style={{ ...menuItemStyle }}>
+            <div className={css.menu}>
+              <button type="button" className={css.menuItem} disabled={busy} onClick={() => { setMenuOpen(false); void run(CODEBUDDY_SWITCH_ACCOUNT_PATH, { id: account.id }) }}>
                 {t('accountCardSetActive')}
               </button>
               {account.checkedInToday !== true ? (
-                <button type="button" disabled={busy} onClick={() => { setMenuOpen(false); void runCheckIn() }} style={{ ...menuItemStyle }}>
+                <button type="button" className={css.menuItem} disabled={busy} onClick={() => { setMenuOpen(false); void runCheckIn() }}>
                   {t('accountCardCheckIn')}
                 </button>
               ) : null}
               <button
                 type="button"
+                className={cx(css.menuItem, css.menuItemDanger)}
                 disabled={busy}
                 onClick={() => {
                   setMenuOpen(false)
@@ -295,11 +285,10 @@ function AccountCard({ account, onChanged, t }: {
                     void run(CODEBUDDY_DELETE_ACCOUNT_PATH, { id: account.id })
                   }
                 }}
-                style={{ ...menuItemStyle, color: 'var(--dsw-alias-label-error)' }}
               >
                 {t('accountCardDelete')}
               </button>
-              {menuError !== undefined ? <div style={{ padding: '4px 8px', color: 'var(--dsw-alias-label-error)' }}>{menuError}</div> : null}
+              {menuError !== undefined ? <div className={css.menuError}>{menuError}</div> : null}
             </div>
           ) : null}
         </div>
@@ -307,7 +296,7 @@ function AccountCard({ account, onChanged, t }: {
 
       <section className={css.accountCardBody}>
         {account.creditError !== undefined ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dsw-alias-label-error)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--dsw-alias-state-error-primary)' }}>
             {t('accountCardCreditError')}: {account.creditError}
           </div>
         ) : account.credits === undefined ? (
@@ -352,7 +341,7 @@ function AccountCard({ account, onChanged, t }: {
           {account.checkedInToday !== true ? (
             <button
               type="button"
-              className={css.refresh}
+              className={cx(css.button, css.buttonCompact)}
               disabled={busy}
               onClick={() => { void runCheckIn() }}
             >
@@ -365,7 +354,7 @@ function AccountCard({ account, onChanged, t }: {
         ) : (
           <button
             type="button"
-            className={css.refresh}
+            className={cx(css.button, css.buttonCompact)}
             disabled={busy}
             onClick={() => { void run(CODEBUDDY_SWITCH_ACCOUNT_PATH, { id: account.id }) }}
           >
@@ -376,7 +365,13 @@ function AccountCard({ account, onChanged, t }: {
 
       {resourcesOpen ? (
         <div style={dialogBackdropStyle} onClick={() => { setResourcesOpen(false) }}>
-          <div style={dialogStyle} role="dialog" aria-label={t('accountCardAllPackages')} onClick={event => event.stopPropagation()}>
+          <div
+            style={dialogStyle}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('accountCardAllPackages')}
+            onClick={event => event.stopPropagation()}
+          >
             <h3 style={{ margin: '0 0 4px', fontSize: 14, fontWeight: 600, color: 'var(--dsw-alias-label-primary)' }}>
               {t('accountCardAllPackages')}
             </h3>
@@ -418,7 +413,7 @@ function AccountCard({ account, onChanged, t }: {
                 })}
               </div>
             )}
-            <button type="button" className={css.choiceSave} style={{ marginTop: 14 }} onClick={() => { setResourcesOpen(false) }}>
+            <button type="button" className={css.button} style={{ marginTop: 14 }} onClick={() => { setResourcesOpen(false) }}>
               {t('collapse')}
             </button>
           </div>
@@ -428,21 +423,18 @@ function AccountCard({ account, onChanged, t }: {
   )
 }
 
-const menuItemStyle: CSSProperties = {
-  appearance: 'none', border: 0, background: 'none', font: 'inherit', cursor: 'pointer',
-  display: 'flex', alignItems: 'center', gap: 6, width: '100%', padding: '5px 8px',
-  borderRadius: 6, fontSize: 12, color: 'var(--dsw-alias-label-secondary)', textAlign: 'left',
-}
 const dialogBackdropStyle: CSSProperties = {
   position: 'fixed', inset: 0, zIndex: 1000,
-  background: 'rgba(0,0,0,0.4)',
+  background: 'var(--dsw-alias-bg-mask-1, rgba(0,0,0,0.32))',
+  backdropFilter: 'var(--dsw-mask-blur, none)',
   display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24,
 }
 const dialogStyle: CSSProperties = {
-  boxSizing: 'border-box', width: 'min(440px, 100%)', padding: 18, borderRadius: 14,
-  background: 'var(--dsw-specific-menu, var(--dsw-alias-bg-layer-1, #fff))',
+  boxSizing: 'border-box', width: 'min(440px, 100%)', padding: 20,
+  borderRadius: 'var(--dsw-radius-panel)',
+  background: 'var(--dsw-alias-bg-layer-2)',
   boxShadow: 'var(--dsw-elevation-prominent, 0 8px 24px rgba(0,0,0,0.16))',
-  fontSize: 12, lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)',
+  fontSize: 13, lineHeight: '22px', color: 'var(--dsw-alias-label-secondary)',
 }
 
 /** Format an epoch-ms time as `HH:MM`. */
@@ -586,153 +578,148 @@ export function AccountCards({ accounts, onChanged, t }: {
   }
 
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-        <p className={css.bodyText} style={{ margin: 0 }}>{t('accountPanelHint')}</p>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            className={css.refresh}
-            onClick={() => {
-              setImportOpen(open => !open)
-              setImportState({ phase: 'idle' })
-            }}
-          >
-            {t('accountImportOpen')}
-          </button>
-          <button
-            type="button"
-            className={css.choiceSave}
-            disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
-            onClick={() => { void startLogin() }}
-          >
-            {loginState.phase === 'starting'
-              ? t('accountLoginStarting')
-              : loginState.phase === 'polling'
-                ? t('accountLoginPolling')
-                : t('accountCardAdd')}
-          </button>
-        </div>
-      </div>
-      {importOpen ? (
-        <div
-          className={css.bodyBlock}
-          style={{ marginTop: 12, padding: 12, borderRadius: 12, border: '0.5px solid var(--dsw-alias-border-l3)' }}
-        >
-          <p className={css.bodyText} style={{ margin: 0 }}>{t('accountImportHint')}</p>
-          <label className={css.accountCardSectionLabel} style={{ display: 'block', marginTop: 10 }}>
-            {t('accountImportRefreshLabel')}
-          </label>
-          <textarea
-            value={importRefresh}
-            onChange={event => { setImportRefresh(event.target.value) }}
-            rows={3}
-            spellCheck={false}
-            autoComplete="off"
-            disabled={importState.phase === 'busy'}
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              marginTop: 4,
-              padding: '6px 8px',
-              borderRadius: 8,
-              border: '0.5px solid var(--dsw-alias-border-l3)',
-              background: 'var(--dsw-alias-bg-base)',
-              color: 'var(--dsw-alias-label-primary)',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-              fontSize: 12,
-              resize: 'vertical',
-            }}
-          />
-          <label className={css.accountCardSectionLabel} style={{ display: 'block', marginTop: 10 }}>
-            {t('accountImportAccessLabel')}
-          </label>
-          <textarea
-            value={importAccess}
-            onChange={event => { setImportAccess(event.target.value) }}
-            rows={3}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder={t('accountImportAccessPlaceholder')}
-            disabled={importState.phase === 'busy'}
-            style={{
-              width: '100%',
-              boxSizing: 'border-box',
-              marginTop: 4,
-              padding: '6px 8px',
-              borderRadius: 8,
-              border: '0.5px solid var(--dsw-alias-border-l3)',
-              background: 'var(--dsw-alias-bg-base)',
-              color: 'var(--dsw-alias-label-primary)',
-              fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-              fontSize: 12,
-              resize: 'vertical',
-            }}
-          />
-          <label className={css.accountCardSectionLabel} style={{ display: 'block', marginTop: 10 }}>
-            {t('accountImportDomainLabel')}
-          </label>
-          <select
-            value={importDomain}
-            onChange={event => { setImportDomain(event.target.value === 'global' ? 'global' : 'cn') }}
-            disabled={importState.phase === 'busy'}
-            style={{
-              marginTop: 4,
-              padding: '6px 8px',
-              borderRadius: 8,
-              border: '0.5px solid var(--dsw-alias-border-l3)',
-              background: 'var(--dsw-alias-bg-base)',
-              color: 'var(--dsw-alias-label-primary)',
-              fontSize: 13,
-            }}
-          >
-            <option value="cn">{t('accountImportDomainCn')}</option>
-            <option value="global">{t('accountImportDomainGlobal')}</option>
-          </select>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
+    <div className={css.group}>
+      {accounts.length > 0 ? (
+        <div className={css.accountToolbar}>
+          <p className={css.rowHint} style={{ margin: 0 }}>{t('accountPanelHint')}</p>
+          <div className={css.toolbarActions}>
             <button
               type="button"
-              className={css.choiceSave}
-              disabled={importState.phase === 'busy'}
-              onClick={() => { void submitImport() }}
-            >
-              {importState.phase === 'busy' ? t('accountImportSubmitting') : t('accountImportSubmit')}
-            </button>
-            <button
-              type="button"
-              className={css.refresh}
-              disabled={importState.phase === 'busy'}
+              className={cx(css.button, css.buttonCompact)}
               onClick={() => {
-                setImportOpen(false)
+                setImportOpen(open => !open)
                 setImportState({ phase: 'idle' })
               }}
             >
-              {t('accountImportCancel')}
+              {t('accountImportOpen')}
+            </button>
+            <button
+              type="button"
+              className={cx(css.button, css.buttonPrimary, css.buttonCompact)}
+              disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
+              onClick={() => { void startLogin() }}
+            >
+              {loginState.phase === 'starting'
+                ? t('accountLoginStarting')
+                : loginState.phase === 'polling'
+                  ? t('accountLoginPolling')
+                  : t('accountCardAdd')}
             </button>
           </div>
-          {importState.phase === 'busy' ? (
-            <p className={css.bodyText} style={{ marginTop: 6 }}>{t('accountImportWorking')}</p>
-          ) : null}
-          {importState.phase === 'done' && importState.error !== undefined ? (
-            <p className={css.bodyError} style={{ marginTop: 6 }}>{importState.error}</p>
-          ) : null}
-          <p className={css.bodyText} style={{ marginTop: 6, opacity: 0.75 }}>{t('accountImportStoredNote')}</p>
+        </div>
+      ) : null}
+      {importOpen ? (
+        <div className={css.card}>
+          <div className={css.formGrid}>
+            <p className={css.rowHint} style={{ margin: 0 }}>{t('accountImportHint')}</p>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('accountImportRefreshLabel')}</span>
+              <textarea
+                className={css.textarea}
+                value={importRefresh}
+                onChange={event => { setImportRefresh(event.target.value) }}
+                rows={3}
+                spellCheck={false}
+                autoComplete="off"
+                disabled={importState.phase === 'busy'}
+              />
+            </label>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('accountImportAccessLabel')}</span>
+              <textarea
+                className={css.textarea}
+                value={importAccess}
+                onChange={event => { setImportAccess(event.target.value) }}
+                rows={3}
+                spellCheck={false}
+                autoComplete="off"
+                placeholder={t('accountImportAccessPlaceholder')}
+                disabled={importState.phase === 'busy'}
+              />
+            </label>
+            <label className={css.field}>
+              <span className={css.fieldLabel}>{t('accountImportDomainLabel')}</span>
+              <select
+                className={css.select}
+                value={importDomain}
+                onChange={event => { setImportDomain(event.target.value === 'global' ? 'global' : 'cn') }}
+                disabled={importState.phase === 'busy'}
+              >
+                <option value="cn">{t('accountImportDomainCn')}</option>
+                <option value="global">{t('accountImportDomainGlobal')}</option>
+              </select>
+            </label>
+            <div className={css.formActions}>
+              <button
+                type="button"
+                className={cx(css.button, css.buttonPrimary)}
+                disabled={importState.phase === 'busy'}
+                onClick={() => { void submitImport() }}
+              >
+                {importState.phase === 'busy' ? t('accountImportSubmitting') : t('accountImportSubmit')}
+              </button>
+              <button
+                type="button"
+                className={css.button}
+                disabled={importState.phase === 'busy'}
+                onClick={() => {
+                  setImportOpen(false)
+                  setImportState({ phase: 'idle' })
+                }}
+              >
+                {t('accountImportCancel')}
+              </button>
+            </div>
+            {importState.phase === 'busy' ? (
+              <p className={css.rowHint} style={{ margin: 0 }}>{t('accountImportWorking')}</p>
+            ) : null}
+            {importState.phase === 'done' && importState.error !== undefined ? (
+              <p className={css.bodyError} style={{ margin: 0 }}>{importState.error}</p>
+            ) : null}
+            <p className={css.rowHint} style={{ margin: 0 }}>{t('accountImportStoredNote')}</p>
+          </div>
         </div>
       ) : null}
       {loginState.phase === 'polling' ? (
-        <p className={css.bodyText} style={{ marginTop: 6 }}>
+        <p className={css.rowHint} style={{ margin: 0 }}>
           {t('accountLoginPolling')}{' '}
-          <button type="button" className={css.refresh} style={{ padding: '2px 8px' }} onClick={() => { window.open(loginState.authUrl, '_blank', 'noopener') }}>
+          <button type="button" className={cx(css.button, css.buttonCompact)} onClick={() => { window.open(loginState.authUrl, '_blank', 'noopener') }}>
             {t('accountLoginOpen')}
           </button>
         </p>
       ) : null}
       {loginState.phase === 'done' && loginState.error !== undefined ? (
-        <p className={css.bodyError} style={{ marginTop: 6 }}>{loginState.error}</p>
+        <p className={css.bodyError} style={{ margin: 0 }}>{loginState.error}</p>
       ) : null}
       {accounts.length === 0 ? (
-        <div style={{ marginTop: 12, padding: '20px 12px', textAlign: 'center', borderRadius: 12, border: '0.5px dashed var(--dsw-alias-border-l3)', fontSize: 13, color: 'var(--dsw-alias-label-tertiary)' }}>
-          {t('accountCardNoAccounts')}
+        <div className={css.emptyState}>
+          <span className={css.emptyAvatar}><UserGlyph /></span>
+          <p className={css.emptyTitle}>{t('accountPanelHeading')}</p>
+          <p className={css.emptyDesc}>{t('accountCardNoAccounts')}</p>
+          <div className={css.emptyActions}>
+            <button
+              type="button"
+              className={cx(css.button, css.buttonSecondary, css.buttonCompact)}
+              onClick={() => {
+                setImportOpen(open => !open)
+                setImportState({ phase: 'idle' })
+              }}
+            >
+              {t('accountImportOpen')}
+            </button>
+            <button
+              type="button"
+              className={cx(css.button, css.buttonPrimary)}
+              disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
+              onClick={() => { void startLogin() }}
+            >
+              {loginState.phase === 'starting'
+                ? t('accountLoginStarting')
+                : loginState.phase === 'polling'
+                  ? t('accountLoginPolling')
+                  : t('accountCardAdd')}
+            </button>
+          </div>
         </div>
       ) : (
         <div className={css.accountGrid}>

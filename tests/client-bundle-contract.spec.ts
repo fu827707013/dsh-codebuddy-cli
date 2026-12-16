@@ -27,21 +27,23 @@ try {
 const maybe = bundle === '' ? describe.skip : describe
 
 maybe('built client bundle slot + icon contract', () => {
+  const source = bundle ?? ''
+
   it('no longer registers the retired settings.plugins.tab (#14)', () => {
     // Two configuration UIs competed for the same job. The tab also only ever
     // rendered where `ui-settings-plugins` was enabled, which is exactly the
     // deployment that already had the Plugins-page card.
     // Assert on the registration CALL, not on the raw string: the entry's
     // comment explains why the tab was dropped and legitimately names it.
-    expect(bundle).not.toMatch(/name:\s*"settings\.plugins\.tab"/)
-    expect(bundle).not.toMatch(/inject\(\s*"settings\.plugins\.tab"/)
+    expect(source).not.toMatch(/name:\s*"settings\.plugins\.tab"/)
+    expect(source).not.toMatch(/inject\(\s*"settings\.plugins\.tab"/)
   })
 
   it('does not register the retired pre-0.1.7 slot name', () => {
     // `settings.plugin.item` is not declared by any host in the supported range
     // (`engines.dsh >= 0.2.1-rc.2`), so registering it would only add a dead
     // entry. Users below that range are told to install the older release.
-    expect(bundle).not.toContain('settings.plugin.item')
+    expect(source).not.toContain('settings.plugin.item')
   })
 
   it('registers the sidebar row and its main panel (#17)', () => {
@@ -49,11 +51,11 @@ maybe('built client bundle slot + icon contract', () => {
     // declaring package a third-party bundle can disable — on such a deployment
     // the card is unreachable and nothing reports why. `sidebar.panellist` and
     // `main` are declared by host modules, so this pair is the route that holds.
-    expect(bundle).toContain('sidebar.panellist')
+    expect(source).toContain('sidebar.panellist')
     // The panel must also draw its own way back: the host renders a `main`
     // entry with no chrome, so a panel without this strands the user.
-    expect(bundle).toContain('selectPanel(null)')
-    expect(bundle).toMatch(/backToConversation/)
+    expect(source).toContain('selectPanel(null)')
+    expect(source).toMatch(/backToConversation/)
   })
 
   it('registers a first-level settings section, not only the plugins tab (#14)', () => {
@@ -61,8 +63,8 @@ maybe('built client bundle slot + icon contract', () => {
     // third-party bundle can disable — on that deployment the callback never
     // runs and the card is unreachable with nothing logged. `settings.section`
     // is declared by the settings SHELL itself, so it survives.
-    expect(bundle).toContain('settings.section')
-    expect(bundle).toMatch(/SIDEBAR_PANEL_ID/)
+    expect(source).toContain('settings.section')
+    expect(source).toMatch(/SIDEBAR_PANEL_ID/)
   })
 
   it('sizes the dock row to its content so segments off actually free width (#14)', () => {
@@ -73,9 +75,9 @@ maybe('built client bundle slot + icon contract', () => {
     // Assert on the dock's own style object, not on the whole bundle: the card
     // and the panel legitimately use `width: '100%'` for their own layout, so a
     // bundle-wide negative would fail for the wrong reason.
-    const dock = bundle.slice(
-      bundle.indexOf('const rootStyle'),
-      bundle.indexOf('const triggerStyle'),
+    const dock = source.slice(
+      source.indexOf('const rootStyle'),
+      source.indexOf('const triggerStyle'),
     )
     expect(dock.length).toBeGreaterThan(0)
     expect(dock).toContain('fit-content')
@@ -94,9 +96,9 @@ maybe('built client bundle slot + icon contract', () => {
     //
     // The one-line ellipsis therefore has to live on the text node, not on the
     // padding box that also anchors the panel.
-    const dock = bundle.slice(
-      bundle.indexOf('const rootStyle'),
-      bundle.indexOf('const lineStyle'),
+    const dock = source.slice(
+      source.indexOf('const rootStyle'),
+      source.indexOf('const lineStyle'),
     )
     expect(dock.length).toBeGreaterThan(0)
     expect(dock).not.toContain('overflow: "hidden"')
@@ -105,9 +107,9 @@ maybe('built client bundle slot + icon contract', () => {
   })
 
   it('applies the ellipsis to the credit text itself', () => {
-    const line = bundle.slice(
-      bundle.indexOf('const lineStyle'),
-      bundle.indexOf('const triggerStyle'),
+    const line = source.slice(
+      source.indexOf('const lineStyle'),
+      source.indexOf('const triggerStyle'),
     )
     expect(line).toContain('overflow: "hidden"')
     expect(line).toContain('textOverflow: "ellipsis"')
@@ -118,13 +120,13 @@ maybe('built client bundle slot + icon contract', () => {
     // The slot contract documents `label` as the registrant-localized tab text.
     // It resolves the short `tabLabel` key (the tab shares a row with the
     // host's own tabs), not the full card title.
-    expect(bundle).toMatch(/label:\s*\(\)\s*=>\s*t\("tabLabel"\)/)
+    expect(source).toMatch(/label:\s*\(\)\s*=>\s*t\("tabLabel"\)/)
   })
 
   it('does not import the retired size-suffixed icon name', () => {
     // `IconChevronDownOutline14` is gone in 0.1.7; importing it yields
     // `undefined` and React rejects the element type (error #130).
-    expect(bundle).not.toContain('IconChevronDownOutline14')
+    expect(source).not.toContain('IconChevronDownOutline14')
   })
 
   it('never imports the retired size-suffixed icon names', () => {
@@ -132,8 +134,8 @@ maybe('built client bundle slot + icon contract', () => {
     // registered (the settings tab it lived in was removed in favour of the
     // panel + section rows), so the surviving assertion is the negative one:
     // none of the retired names may creep back in.
-    expect(bundle).not.toMatch(/IconChevronDownOutline\d+/)
-    expect(bundle).not.toMatch(/IconChevronDownOutlineRegular\d+/)
+    expect(source).not.toMatch(/IconChevronDownOutline\d+/)
+    expect(source).not.toMatch(/IconChevronDownOutlineRegular\d+/)
   })
 
   it('gates the dock row on the setting instead of hiding it unconditionally', () => {
@@ -142,8 +144,8 @@ maybe('built client bundle slot + icon contract', () => {
     // ellipsis (#6). The row must stay visible by default and bail out only when
     // the operator turned it off — a hardcoded `!codeBuddy` return would silently
     // remove the provider name the reporter asked to keep.
-    expect(bundle).toMatch(/if \(!codeBuddy && !showOnOtherProviders\)/)
-    expect(bundle).not.toMatch(/if \(!codeBuddy\)\s*return null/)
+    expect(source).toMatch(/if \(!codeBuddy && !showOnOtherProviders\)/)
+    expect(source).not.toMatch(/if \(!codeBuddy\)\s*return null/)
   })
 
   it('loads the status on mount without gating it on a collapse flag', () => {
@@ -156,7 +158,6 @@ maybe('built client bundle slot + icon contract', () => {
     // The check is scoped to the body's own source region: other components
     // legitimately use `open` (the dock's dismiss-on-outside-click effect), so a
     // whole-bundle search would fail for the wrong reason.
-    const source = bundle ?? ''
     expect(source).toContain('CodeBuddyConfigBody')
     // Bound the region by the NEXT top-level function rather than by a named
     // one: the collapsible shell that used to follow the body is no longer
@@ -180,9 +181,20 @@ maybe('built client bundle slot + icon contract', () => {
     // settings tab it lived in was removed, and the panel/section pages render
     // the body directly. Both must still reach it, or the plugin would have a
     // configuration UI with nothing in it.
-    const source = bundle ?? ''
     expect(source).toMatch(/CodeBuddyConfigBody/)
     expect(source).toContain('CodeBuddyPanel')
     expect(source).toContain('CodeBuddySettingsPage')
+  })
+
+  it('styles every surface from host theme tokens instead of another Client bundle', () => {
+    // The surface mirrors the host's settings vocabulary (card stroke/fill,
+    // radius, buttons) through theme tokens only, and carries no runtime
+    // dependency on a Harness Client package for its controls.
+    expect(source).toContain('--dsw-alias-settings-card-stroke')
+    expect(source).toContain('--dsw-alias-settings-card-fill')
+    expect(source).not.toMatch(/require\("@deepseek-ai\/dsh-client-ui-primitives"\)/)
+    // The toggle is the plugin's own copy of the host switch, not a checkbox.
+    expect(source).toMatch(/role:\s*"switch"/)
+    expect(source).toContain('switchThumb')
   })
 })

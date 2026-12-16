@@ -1160,6 +1160,14 @@ export class CodeBuddyUpstreamClient {
     for (const rawItem of rawAccounts) {
       const account = struct(rawItem)
       if (account === undefined) continue
+      // A resource package can carry a different unit (`point`, ...) than
+      // credits. `TotalDosage` (and this endpoint) mixes the units, so summing
+      // every account turns 1,500 credits + 15,000 points into "16,500
+      // credits" (#23). Only credit-unit packages may contribute to the credit
+      // total and the package list; an absent unit keeps old accounts working.
+      const rawUnit = account['CapacityUnit'] ?? account['OriginUnit']
+      const unit = typeof rawUnit === 'string' ? rawUnit.trim().toLowerCase() : ''
+      if (unit !== '' && unit !== 'credit' && unit !== 'credits') continue
       const cycleSize = num(account, 'CycleCapacitySize', 'CycleCapacitySizePrecise')
       const cycleRemain = num(account, 'CycleCapacityRemain', 'CycleCapacityRemainPrecise', 'CycleRemainCapacity')
       const cycleUsed = num(account, 'CycleCapacityUsed', 'CycleCapacityUsedPrecise')

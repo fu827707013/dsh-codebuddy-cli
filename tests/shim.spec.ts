@@ -95,9 +95,10 @@ describe('CodeBuddy shim', () => {
     const ids = body.data.map(model => model.id)
     expect(ids).toContain('auto')
     expect(ids).toContain('deepseek-v4-pro')
-    // The fallback roster tracks the live `cli` agent's 15 models.
-    expect(ids.length).toBe(15)
-    expect(ids).toContain('hy4-preview')
+    // The fallback roster tracks the live `cli` agent's 18 models.
+    expect(ids.length).toBe(18)
+    expect(ids).toContain('hy4std')
+    expect(ids).toContain('glm-5.4')
     expect(ids).toContain('glm-5.3')
   })
 

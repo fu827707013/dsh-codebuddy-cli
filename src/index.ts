@@ -9,6 +9,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-attachment'
+// Type-only: declares the `llm/models-updated` event, emitted after a live
+// catalog replaces the fallback (DSH 0.3's browser model directory listens).
+import type {} from '@deepseek-ai/dsh-llm'
 import { CodeBuddyCredentialStore } from './auth.ts'
 import { CodeBuddyCatalog } from './catalog.ts'
 import { createCatalogRefreshLoop } from './catalog-refresh.ts'
@@ -286,11 +289,17 @@ export function apply(ctx: Context, rawConfig: Config): void {
       // Signed out is not a fetch failure: there is simply nothing to fetch
       // with yet. The loop checks again on its base interval.
       if (credential === undefined) return undefined
-      return client.fetchModels(credential)
+      // `current()` above avoids logging a warning on a signed-out machine;
+      // `resolve()` then refreshes an expired access token before the call.
+      return client.fetchModels(await store.resolve())
     },
     apply: (models, fetchedAt) => {
       catalog.set(models, fetchedAt)
       invalidate?.()
+      // DSH 0.3 caches the model directory in the browser and reloads it on
+      // `llm/models-updated`. Swapping the adapter snapshot alone leaves the
+      // picker on the fallback it read at registration.
+      ctx.emit('llm/models-updated', CODEBUDDY_PROVIDER)
     },
     onError: (error, attempt) => {
       ctx.logger.warn(

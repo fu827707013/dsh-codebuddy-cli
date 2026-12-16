@@ -59,9 +59,9 @@ describe('client card fallback', () => {
       attempt('composer dock', () => ctx.slots.inject('conversation.composer.dock', () => {}))
       attempt('bundle configuration page', () => ctx.slots.inject('plugins.bundle.config', () => {}))
       attempt('row configuration page', () => ctx.slots.inject('plugins.row.config', () => {}))
-      // The sidebar row + `main` panel pair (#17): the route that survives a
-      // deployment disabling `ui-settings-plugins`. Mirrored here so a change to
-      // the guarded body cannot silently diverge from the real entry.
+      // The sidebar row + `main` panel pair (#17): a route independent of the
+      // settings and Plugins-page surfaces. Mirrored here so a change to the
+      // guarded body cannot silently diverge from the real entry.
       attempt('sidebar panel', () => {
         ctx.slots.inject('main', () => {})
         ctx.slots.inject('sidebar.panellist', () => {})
