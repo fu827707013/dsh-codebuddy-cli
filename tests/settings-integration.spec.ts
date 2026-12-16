@@ -118,7 +118,7 @@ describe('CodeBuddy Host settings integration', () => {
     expect((updated?.value as Record<string, unknown>)['authFile']).toBe('/tmp/other-codebuddy.info')
   })
 
-  it('narrows the offered model list to the enabled selection while dispatch stays whole', async () => {
+  it('serves the fallback roster until upstream arrives and keeps dispatch whole', async () => {
     root = await mkdtemp(join(tmpdir(), 'dsh-codebuddy-cli-models-'))
     vi.stubEnv('DSH_HOME', root)
     const ctx = new Context()
@@ -135,10 +135,14 @@ describe('CodeBuddy Host settings integration', () => {
     const before = await ctx.llm.listModels('codebuddy-cli')
     expect(before.length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
 
-    // A stored selection narrows the picker, live — no re-registration.
+    // While the built-in fallback is serving, a saved selection is not judged
+    // against it: the fallback may predate the ids the user saved, so every
+    // fallback row stays offered and the card flags the catalog as fallback.
+    // The selection narrows the picker once an upstream catalog replaces it
+    // (covered by tests/adapter-list-models.spec.ts).
     await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: ['glm-5.3', 'hy4-preview'] })
     const after = await ctx.llm.listModels('codebuddy-cli')
-    expect(after.map(model => model.id)).toEqual(['hy4-preview', 'glm-5.3'])
+    expect(after.length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
 
     // Dispatch is unaffected: a session pinned to a de-selected model still
     // resolves, so unchecking a model never breaks work already in flight.
@@ -149,5 +153,12 @@ describe('CodeBuddy Host settings integration', () => {
     await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: [] })
     const restored = await ctx.llm.listModels('codebuddy-cli')
     expect(restored.length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
+
+    // A fully stale allowlist still cannot be judged against the fallback: the
+    // upstream may serve those ids even though the bundled list does not. The
+    // fallback stays whole; once upstream answers, the picker goes empty and
+    // the card surfaces the unknown ids instead (#18).
+    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: ['retired-a', 'retired-b'] })
+    expect((await ctx.llm.listModels('codebuddy-cli')).length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
   })
 })

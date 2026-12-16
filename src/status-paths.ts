@@ -33,6 +33,16 @@ export const CODEBUDDY_DOCK_PREFERENCE_PATH = '/plugins/dsh-codebuddy-cli/dock-p
 export const CODEBUDDY_ENTRY_SWITCHES_PATH = '/plugins/dsh-codebuddy-cli/entry-switches'
 
 /**
+ * Plugin-owned manual catalog refresh route (POST).
+ *
+ * The catalog is fetched at startup and refreshed on a TTL; this route lets the
+ * card trigger an immediate attempt instead of waiting for the next timer. It
+ * makes one upstream request, so it shares the mutating-POST gate (loopback
+ * Host + loopback Origin + JSON) even though nothing local is written.
+ */
+export const CODEBUDDY_CATALOG_REFRESH_PATH = '/plugins/dsh-codebuddy-cli/catalog-refresh'
+
+/**
  * The three built-in entry points, each independently switchable.
  *
  * Every field defaults to `true`: an untouched install shows all three, which is
@@ -190,9 +200,8 @@ export interface CodeBuddyWebRateMap {
  *
  * This is the *whole* catalog, unlike {@link CodeBuddyWebModelBadge}'s promo
  * subset: the user has to be able to check a model that carries no discount.
- * `enabled` is the effective answer the Host computed (an absent or empty
- * selection resolves to every model enabled), so the card never re-derives
- * that rule.
+ * `enabled` is the effective answer the Host computed, so the card never
+ * re-derives that rule.
  */
 export interface CodeBuddyWebModelChoice {
   id: string
@@ -213,8 +222,9 @@ export interface CodeBuddyWebModelSelection {
   readonly choices: readonly CodeBuddyWebModelChoice[]
   /**
    * Whether the stored selection restricts anything. False means the section
-   * carries no selection (or an empty one), so every model is offered and the
-   * card can say so rather than showing 15 checked boxes as a deliberate choice.
+   * carries no selection (or an empty one), or the catalog currently serving is
+   * the static fallback: a stale placeholder roster must not decide that a
+   * saved selection is empty.
    */
   readonly restricted: boolean
   /**
@@ -223,6 +233,36 @@ export interface CodeBuddyWebModelSelection {
    * controls instead of failing the write.
    */
   readonly writable: boolean
+  /**
+   * Stored allowlist ids the current upstream catalog does not carry.
+   *
+   * Present only when the catalog came from upstream and at least one saved id
+   * is missing from it. The card lists these ids so a selection left over from
+   * an older catalog stays visible instead of being silently dropped (and
+   * instead of the stale selection quietly widening the picker to every row).
+   */
+  readonly staleIds?: readonly string[]
+}
+
+/**
+ * Where the served model catalog came from.
+ *
+ * `fallback` is the bundled static roster captured at build time. It only
+ * serves while the first upstream fetch has not succeeded (offline, an expired
+ * token, a transient upstream error), and it may be months out of date: the
+ * card says so rather than presenting it as a normal catalog.
+ */
+export type CodeBuddyCatalogSource = 'fallback' | 'upstream'
+
+/** Answer of the manual catalog refresh route. */
+export interface CodeBuddyCatalogRefreshResult {
+  /** Whether this attempt produced an upstream catalog. */
+  ok: boolean
+  /**
+   * Failure detail when `ok` is false. A signed-out profile or an unreachable
+   * upstream leaves the previous catalog (or the fallback) in place.
+   */
+  error?: string
 }
 
 /** Request body of the enabled-model write route. */
@@ -433,6 +473,17 @@ export type CodeBuddyWebStatus =
     models?: readonly CodeBuddyWebModelBadge[]
     /** Whole-catalog rate/name maps for the composer dock's current-model read. */
     catalog?: CodeBuddyWebRateMap
+    /**
+     * Where the catalog backing `models`, `catalog`, and `selection` came from.
+     * Absent on a Host older than this field; the card then renders no catalog
+     * provenance notice.
+     */
+    catalogSource?: CodeBuddyCatalogSource
+    /**
+     * Epoch ms of the last successful upstream catalog fetch. Absent while the
+     * static fallback serves the plugin.
+     */
+    catalogFetchedAt?: number
     /** Every served model with its offered state, backing the card's checkbox list. */
     selection?: CodeBuddyWebModelSelection
     /** Stored accounts for the account management panel. */

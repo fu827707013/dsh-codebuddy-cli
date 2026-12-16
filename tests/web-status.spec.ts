@@ -7,6 +7,7 @@ import { CodeBuddyCredentialStore } from '../src/auth.ts'
 import type { CodeBuddyCredential } from '../src/auth.ts'
 import type { CodeBuddyCredits } from '../src/upstream.ts'
 import {
+  codeBuddyCatalogRefreshHandler,
   codeBuddyCheckInHandler,
   codeBuddyDockPreferenceHandler,
   codeBuddyStatusHandler,
@@ -16,9 +17,11 @@ import {
   codeBuddySwitchAccountHandler,
   codeBuddyDeleteAccountHandler,
   codeBuddyCreditStatsHandler,
+  ownerOnly,
   withAccounts,
 } from '../src/web-status.ts'
 import {
+  CODEBUDDY_CATALOG_REFRESH_PATH,
   CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_STATUS_PATH,
@@ -999,5 +1002,91 @@ describe('credit-statistics route', () => {
     const port = await startStatsServer(deps)
     const response = await requestStats({ port, method: 'GET', headers: { host: 'evil.example:3080' } })
     expect(response.status).toBe(403)
+  })
+})
+
+describe('manual catalog refresh route', () => {
+  async function startRefreshServer(
+    refreshCatalog?: CodeBuddyStatusRouteOptions['refreshCatalog'],
+  ): Promise<number> {
+    const deps: CodeBuddyStatusRouteOptions = {
+      store: {
+        status: async () => ({ state: 'signed-out' as const }),
+      } as unknown as CodeBuddyCredentialStore,
+      client: { fetchCredits: async () => ({ total: 0, accounts: [] }) },
+      models: () => [],
+      ...refreshCatalog === undefined ? {} : { refreshCatalog },
+    }
+    const server = createServer(codeBuddyCatalogRefreshHandler(deps))
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    const { port } = server.address() as { port: number }
+    CLEANUP.push(() => new Promise<void>(resolve => server.close(() => resolve())))
+    return port
+  }
+
+  function post(port: number, method = 'POST'): Promise<Response> {
+    return fetch(`http://127.0.0.1:${String(port)}${CODEBUDDY_CATALOG_REFRESH_PATH}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      ...method === 'POST' ? { body: '{}' } : {},
+    })
+  }
+
+  it('answers with the attempt result', async () => {
+    const port = await startRefreshServer(async () => ({ ok: true }))
+    const response = await post(port)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true })
+  })
+
+  it('sanitizes failure text before it reaches the browser', async () => {
+    const port = await startRefreshServer(
+      async () => ({ ok: false, error: 'upstream said eyJhbGciOi.eyJzdWIi.sig is invalid' }),
+    )
+    const response = await post(port)
+    const body = await response.json() as { ok: boolean; error: string }
+    expect(body.ok).toBe(false)
+    expect(body.error).toContain('[redacted token]')
+    expect(body.error).not.toContain('eyJhbGciOi')
+  })
+
+  it('answers 501 when the host wires no refresher', async () => {
+    const port = await startRefreshServer()
+    const response = await post(port)
+    expect(response.status).toBe(501)
+  })
+
+  it('answers 405 for a GET', async () => {
+    const port = await startRefreshServer(async () => ({ ok: true }))
+    const response = await post(port, 'GET')
+    expect(response.status).toBe(405)
+  })
+})
+
+describe('owner-only gate for WebServer routes', () => {
+  function capture(): { out: { status: number; body: string }; res: never } {
+    const out = { status: 0, body: '' }
+    const res = {
+      writeHead: (status: number) => { out.status = status },
+      end: (payload: string) => { out.body = payload },
+    }
+    return { out, res: res as never }
+  }
+
+  it('rejects an authenticated non-owner Peer (e.g. a share viewer)', async () => {
+    let called = false
+    const { out, res } = capture()
+    await ownerOnly(async () => { called = true })({} as never, res as never, { principal: { kind: 'share-viewer' } })
+    expect(called).toBe(false)
+    expect(out.status).toBe(403)
+    expect(out.body).toContain('owner-required')
+  })
+
+  it('admits the owner and the pre-0.2.2 host that passes no Peer', async () => {
+    let calls = 0
+    const guarded = ownerOnly(async () => { calls += 1 })
+    await guarded({} as never, capture().res, { principal: { kind: 'owner' } })
+    await guarded({} as never, capture().res)
+    expect(calls).toBe(2)
   })
 })

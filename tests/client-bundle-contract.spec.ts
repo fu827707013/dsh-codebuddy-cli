@@ -17,14 +17,14 @@ import { describe, expect, it } from 'vitest'
  */
 const bundlePath = fileURLToPath(new URL('../lib/client.js', import.meta.url))
 
-let bundle: string | undefined
+let bundle = ''
 try {
   bundle = readFileSync(bundlePath, 'utf8')
 } catch {
-  bundle = undefined
+  bundle = ''
 }
 
-const maybe = bundle === undefined ? describe.skip : describe
+const maybe = bundle === '' ? describe.skip : describe
 
 maybe('built client bundle slot + icon contract', () => {
   it('no longer registers the retired settings.plugins.tab (#14)', () => {

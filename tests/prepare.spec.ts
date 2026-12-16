@@ -288,7 +288,7 @@ describe('normalizeMessageContent (#13)', () => {
 
 describe('inlineRemoteImages (#13)', () => {
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02])
-  const okFetch = (bytes, type = 'image/png') => (async () => new Response(bytes, {
+  const okFetch = (bytes: Uint8Array, type = 'image/png') => (async () => new Response(bytes, {
     status: 200,
     headers: { 'content-type': type },
   })) as unknown as typeof fetch

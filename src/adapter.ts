@@ -28,15 +28,77 @@ export const CODEBUDDY_PROVIDER = 'codebuddy-cli'
 export const CODEBUDDY_STREAM_IDLE_TIMEOUT_MS = 300_000
 
 /**
- * Image-request budgets at the dsh-llm-pi-ai defaults; the profile type made
- * them required in 0.1.1-rc.2. They bound requests to models whose catalog
- * entry declares `supportsImages`; text-only models never receive images.
+ * Image-request budgets for both host generations this plugin runs on.
+ *
+ * DSH 0.2.x reads `maxRequestImageBytes`, `requestImagePixelBudget`, and
+ * `requestImageMaxBytes` from the hand-built profile. DSH 0.3.0 made
+ * `requestImageBudgetCount` a required field of the resolved profile and reads
+ * `maxImageBytes` (the renamed per-image cap), plus `maxRequestImages` and
+ * `imageOffloadCountQuantum` for the retained-image budget. The profile object
+ * below is constructed literally, not parsed through the host's zod schema, so
+ * schema defaults never apply: every field the host reads must be present here
+ * (#22 — a missing `requestImageBudgetCount` made `maxImageBytes` NaN, and
+ * every image-bearing request failed `INVALID_ATTACHMENT_REF`).
+ *
+ * The values are the dsh-llm-pi-ai defaults: 20 MiB total, split across 20
+ * images (0.75 MiB each after base64), a 4 Mi-pixel request budget, 50 retained
+ * images, and a 10-image offload quantum.
  */
-const REQUEST_IMAGE_BUDGETS = {
+export const REQUEST_IMAGE_BUDGETS = {
   maxRequestImageBytes: 20_971_520,
+  maxRequestImages: 50,
+  imageOffloadCountQuantum: 10,
+  requestImageBudgetCount: 20,
   requestImagePixelBudget: 4_194_304,
   requestImageMaxBytes: 1_048_576,
+  maxImageBytes: 1_048_576,
 } as const
+
+/** Fields every supported host reads from the hand-built image budget profile. */
+const REQUIRED_IMAGE_BUDGET_FIELDS = [
+  'maxRequestImageBytes',
+  'maxRequestImages',
+  'imageOffloadCountQuantum',
+  'requestImageBudgetCount',
+  'requestImagePixelBudget',
+  'requestImageMaxBytes',
+  'maxImageBytes',
+] as const
+
+/**
+ * Reject a budget object the host would turn into `NaN` or a non-positive cap.
+ *
+ * The host's `resolveImageRequestBudget()` divides `maxRequestImageBytes` by
+ * `requestImageBudgetCount`; an absent divisor silently becomes `NaN`, and the
+ * error it eventually reports names `maxImageBytes` instead of the missing
+ * field. This guard keeps the failure at the plugin boundary and names the
+ * field that is actually wrong.
+ *
+ * @param budgets - values about to be merged into the resolved profile.
+ * @throws when a required field is missing or not a positive safe integer.
+ */
+export function assertImageBudgets(
+  budgets: Readonly<Record<string, number | undefined>> = REQUEST_IMAGE_BUDGETS,
+): void {
+  for (const field of REQUIRED_IMAGE_BUDGET_FIELDS) {
+    const value = budgets[field]
+    if (value === undefined) {
+      throw new Error(`dsh-codebuddy-cli: image budget ${field} is missing`)
+    }
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(
+        `dsh-codebuddy-cli: image budget ${field} must be a positive safe integer (received ${String(value)})`,
+      )
+    }
+  }
+  const count = budgets['requestImageBudgetCount']
+  const total = budgets['maxRequestImageBytes']
+  if (count !== undefined && total !== undefined && count > Math.floor(total / 4)) {
+    throw new Error(
+      'dsh-codebuddy-cli: maxRequestImageBytes must allow four base64 bytes per requestImageBudgetCount',
+    )
+  }
+}
 
 /**
  * Inert pi-ai auth plane. The codebuddy route authenticates only through the
@@ -232,6 +294,9 @@ function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
  */
 export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBuddyAdapter {
   const { shim, store, catalog, enabledModels, resolveAttachments } = options
+  // Fail before the provider exists rather than on the first image request:
+  // the host reads these fields for every image-bearing turn.
+  assertImageBudgets()
 
   const buildModels = (): Model<Api>[] => {
     // The OpenAI SDK pi-ai drives appends `/chat/completions` to baseURL,
@@ -361,10 +426,17 @@ class CodeBuddyPiAiAdapter extends PiAiAdapter {
    */
   override async listModels(provider: string): Promise<readonly LlmModelInfo[]> {
     const models = await super.listModels(provider)
-    const allowed = filterEnabledModels(this.catalog.current(), this.enabledModels?.())
+    // The fallback roster is a stale placeholder and must not judge a saved
+    // selection (the same rule the status document follows): serving every
+    // fallback row keeps the picker consistent with the card's fallback notice
+    // until the first upstream answer replaces it.
+    const catalog = this.catalog.current()
+    const allowed = this.catalog.meta().source === 'fallback'
+      ? catalog
+      : filterEnabledModels(catalog, this.enabledModels?.())
     // An id absent from the catalog is never filtered out: catalog membership
     // is advisory here, and the selection can only speak about ids it listed.
-    const catalogIds = new Set(this.catalog.current().map(entry => entry.id))
+    const catalogIds = new Set(catalog.map(entry => entry.id))
     const allowedIds = new Set(allowed.map(entry => entry.id))
     return models
       .filter(model => !catalogIds.has(model.id) || allowedIds.has(model.id))

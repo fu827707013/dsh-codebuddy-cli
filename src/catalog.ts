@@ -6,6 +6,7 @@
  */
 
 import type { CodeBuddyUpstreamModel } from './upstream.ts'
+import type { CodeBuddyCatalogSource } from './status-paths.ts'
 
 /** One model entry the adapter exposes. */
 export type CodeBuddyModelInfo = CodeBuddyUpstreamModel
@@ -50,33 +51,66 @@ export const FALLBACK_CODEBUDDY_MODELS: readonly CodeBuddyModelInfo[] = [
 /** Mutable catalog shared by the shim's `/v1/models` and the adapter. */
 export class CodeBuddyCatalog {
   private models: readonly CodeBuddyModelInfo[] = FALLBACK_CODEBUDDY_MODELS
+  private source: CodeBuddyCatalogSource = 'fallback'
+  private fetchedAtMs: number | undefined
 
   /** Current entries; the fallback list until the upstream answer lands. */
   current(): readonly CodeBuddyModelInfo[] {
     return this.models
   }
 
-  /** Replace the list; callers invalidate their adapter snapshot after this. */
-  set(models: readonly CodeBuddyModelInfo[]): void {
+  /**
+   * Replace the list with an upstream answer; callers invalidate their adapter
+   * snapshot after this.
+   *
+   * @param models - the upstream roster.
+   * @param fetchedAt - when the answer landed, for the status document's
+   * catalog provenance. Defaults to now.
+   */
+  set(models: readonly CodeBuddyModelInfo[], fetchedAt = Date.now()): void {
     this.models = [...models]
+    this.source = 'upstream'
+    this.fetchedAtMs = fetchedAt
   }
+
+  /**
+   * Where the current entries came from, and when upstream last answered.
+   *
+   * A fallback catalog has no fetch time to report: it was built into the
+   * package, not fetched by this process.
+   */
+  meta(): CodeBuddyCatalogMeta {
+    return this.fetchedAtMs === undefined
+      ? { source: this.source }
+      : { source: this.source, fetchedAt: this.fetchedAtMs }
+  }
+}
+
+/** Provenance of the catalog the status document describes. */
+export interface CodeBuddyCatalogMeta {
+  readonly source: CodeBuddyCatalogSource
+  /** Epoch ms of the last successful upstream fetch; absent for the fallback. */
+  readonly fetchedAt?: number
 }
 
 /**
  * Narrow a catalog to the user's enabled selection.
  *
  * The selection is an allowlist of model ids kept in this plugin's settings
- * section (`enabledModels`). Two states mean "everything": an absent list (the
- * out-of-the-box default, so an untouched install keeps serving the whole
- * roster) and an empty list (a user who unchecked every row did not intend to
- * empty their model picker — the composer would have nothing to select, which
- * is worse than ignoring the edit).
+ * section (`enabledModels`). Exactly two states mean "everything": an absent
+ * list (the out-of-the-box default, so an untouched install keeps serving the
+ * whole roster) and an empty list (the card writes this for "every row checked";
+ * an empty picker would have nothing to select, which is the one state the
+ * card cannot mean deliberately).
  *
  * Ids in the selection that the catalog does not carry are ignored rather than
  * failing: the upstream roster changes under a stored selection, and a
- * retired id must not invalidate the rest of the list. If a selection matches
- * nothing at all, the whole catalog is served — the same reasoning as the empty
- * list, applied to a selection that has gone entirely stale.
+ * retired id must not invalidate the rest of the list. A selection that matches
+ * nothing at all yields an empty answer — NOT the whole catalog. Widening a
+ * fully stale selection to every row silently checks models the user never
+ * picked and makes an old allowlist look like "no restriction" (#18); the
+ * status document reports the unmatched ids so the card can ask the user to
+ * re-pick instead.
  *
  * @param models - the full catalog as the upstream (or the fallback) describes it.
  * @param enabled - the allowlist of model ids, or undefined for no restriction.
@@ -88,6 +122,5 @@ export function filterEnabledModels(
 ): readonly CodeBuddyModelInfo[] {
   if (enabled === undefined || enabled.length === 0) return models
   const allow = new Set(enabled)
-  const kept = models.filter(model => allow.has(model.id))
-  return kept.length === 0 ? models : kept
+  return models.filter(model => allow.has(model.id))
 }

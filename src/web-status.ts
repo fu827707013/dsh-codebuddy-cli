@@ -16,12 +16,13 @@ import type { CodeBuddyClientIdentity } from './client-identity.ts'
 import { normalizeCredits } from './upstream.ts'
 import { regionOf } from './upstream.ts'
 import { filterEnabledModels } from './catalog.ts'
-import type { CodeBuddyModelInfo } from './catalog.ts'
+import type { CodeBuddyCatalogMeta, CodeBuddyModelInfo } from './catalog.ts'
 import { hostIsLoopback, originIsLoopback } from './loopback.ts'
 import { DOCK_SEGMENTS } from './index.ts'
 import type { DockSegment } from './index.ts'
 import { generateAccountId } from './oauth.ts'
 import {
+  CODEBUDDY_CATALOG_REFRESH_PATH,
   CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_MODELS_PATH,
@@ -36,6 +37,8 @@ import {
   DEFAULT_ENTRY_SWITCHES,
 } from './status-paths.ts'
 import type {
+  CodeBuddyCatalogRefreshResult,
+  CodeBuddyCatalogSource,
   CodeBuddyCheckInOutcome,
   CodeBuddyCheckInRequest,
   CodeBuddyWebAccount,
@@ -56,6 +59,7 @@ import type {
 } from './status-paths.ts'
 
 export {
+  CODEBUDDY_CATALOG_REFRESH_PATH,
   CODEBUDDY_MODELS_PATH,
   CODEBUDDY_STATUS_PATH,
   CODEBUDDY_CHECKIN_PATH,
@@ -88,6 +92,17 @@ export interface CodeBuddyStatusRouteOptions {
   fetchUsage?: (credential: import('./auth.ts').CodeBuddyCredential) => Promise<import('./upstream.ts').CodeBuddyUsageStats>
   /** Resolve the current model catalog for free/badge display. */
   models: () => readonly CodeBuddyModelInfo[]
+  /**
+   * Where the current catalog came from, and when upstream last answered.
+   * Absent on a host that predates catalog provenance; the status document then
+   * omits the fields rather than claiming an origin it does not know.
+   */
+  catalogMeta?: () => CodeBuddyCatalogMeta
+  /**
+   * Trigger one immediate catalog refresh (the card's manual button). Absent
+   * disables the route; the status document still reports the current catalog.
+   */
+  refreshCatalog?: () => Promise<CodeBuddyCatalogRefreshResult>
   /** Read the stored enabled-model allowlist; undefined means no restriction. */
   enabledModels?: () => readonly string[] | undefined
   /**
@@ -227,22 +242,32 @@ function rateMapOf(models: readonly CodeBuddyModelInfo[]): CodeBuddyWebRateMap |
  * Host actually applies.
  *
  * `restricted` reports whether the stored selection narrows anything, computed
- * the same way the adapter's filter decides it (absent, empty, or fully stale
- * selections restrict nothing) so the card and the picker can never disagree
- * about what is offered.
+ * the same way the adapter's filter decides it, so the card and the picker can
+ * never disagree about what is offered.
+ *
+ * The static fallback catalog is treated as a placeholder: a saved selection
+ * must not be judged against a roster that may be months out of date, or a
+ * perfectly current selection would look stale (and an old one would look like
+ * "nothing matched"). In that state every fallback row is offered and the
+ * caller marks the catalog as fallback in the status document.
  *
  * @param models - the full catalog.
  * @param enabled - the stored allowlist, or undefined when none is stored.
  * @param writable - whether a settings provider could accept a write.
+ * @param catalogSource - where `models` came from; the fallback is advisory.
  * @returns the selection block, or undefined for an empty catalog.
  */
 function selectionOf(
   models: readonly CodeBuddyModelInfo[],
   enabled: readonly string[] | undefined,
   writable: boolean,
+  catalogSource: CodeBuddyCatalogSource = 'upstream',
 ): CodeBuddyWebModelSelection | undefined {
   if (models.length === 0) return undefined
-  const offered = new Set(filterEnabledModels(models, enabled).map(model => model.id))
+  const offered = new Set(
+    (catalogSource === 'fallback' ? models : filterEnabledModels(models, enabled))
+      .map(model => model.id),
+  )
   const choices: readonly CodeBuddyWebModelChoice[] = models.map(model => {
     const rate = normalizeCredits(model.billing?.credits)
     return {
@@ -254,7 +279,18 @@ function selectionOf(
       ...rate === undefined ? {} : { credits: rate },
     }
   })
-  return { choices, restricted: offered.size < models.length, writable }
+  // Only an upstream roster can say a saved id is retired. Against the fallback
+  // the same id may simply have been added upstream after this package shipped.
+  const catalogIds = new Set(models.map(model => model.id))
+  const staleIds = catalogSource === 'fallback' || enabled === undefined
+    ? []
+    : [...new Set(enabled)].filter(id => !catalogIds.has(id))
+  return {
+    choices,
+    restricted: offered.size < models.length,
+    writable,
+    ...staleIds.length === 0 ? {} : { staleIds },
+  }
 }
 
 /**
@@ -304,10 +340,26 @@ export async function codeBuddyWebStatus(
     : { ...statusWithModels, catalog }
   // The checkbox list rides the same document, so opening the card needs one
   // round trip for account, credit, and the model selection together.
-  const selection = selectionOf(models, deps.enabledModels?.(), deps.settingsWritable?.() ?? false)
-  const statusWithCatalog: CodeBuddyWebStatus = selection === undefined
+  const meta = deps.catalogMeta?.()
+  const selection = selectionOf(
+    models,
+    deps.enabledModels?.(),
+    deps.settingsWritable?.() ?? false,
+    meta?.source,
+  )
+  const statusWithSelection: CodeBuddyWebStatus = selection === undefined
     ? statusWithRates
     : { ...statusWithRates, selection }
+  // Catalog provenance rides the document even when the roster is empty: the
+  // card needs to say "the static fallback is serving" before it can show any
+  // rows at all, and a fallback reaches here with models.
+  const statusWithCatalog: CodeBuddyWebStatus = meta === undefined
+    ? statusWithSelection
+    : {
+        ...statusWithSelection,
+        catalogSource: meta.source,
+        ...meta.fetchedAt === undefined ? {} : { catalogFetchedAt: meta.fetchedAt },
+      }
   try {
     const credential = await deps.store.current()
     if (credential !== undefined) {
@@ -587,7 +639,44 @@ export function codeBuddyEnabledModelsHandler(
       }
       // Answer with the resulting selection so the card re-seeds from the Host
       // rather than assuming its own optimistic state landed.
-      json(res, 200, { selection: selectionOf(models, ids, true) })
+      json(res, 200, {
+        selection: selectionOf(models, ids, true, deps.catalogMeta?.()?.source),
+      })
+    } catch (error: unknown) {
+      json(res, 500, { error: safeMessage(error) })
+    }
+  }
+}
+
+/**
+ * The manual catalog refresh handler.
+ *
+ * POST only, with the same loopback/Origin/JSON gate as the other mutating
+ * routes: the request performs an upstream fetch, and the answer tells the card
+ * whether this attempt produced a fresh catalog. The body is drained but not
+ * interpreted — the route takes no parameters.
+ */
+export function codeBuddyCatalogRefreshHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const refresh = deps.refreshCatalog
+    if (refresh === undefined) {
+      json(res, 501, { error: 'catalog-refresh-unavailable' })
+      return
+    }
+    try {
+      // Drain the (empty) body so the connection is not left half-read.
+      await readBody(req).catch(() => '')
+      const result = await refresh()
+      json(res, 200, result.error === undefined
+        ? result
+        : { ...result, error: safeMessage(result.error) })
     } catch (error: unknown) {
       json(res, 500, { error: safeMessage(error) })
     }
@@ -749,6 +838,33 @@ export function codeBuddyCheckInHandler(
   }
 }
 
+/** Minimal shape of the Peer a DSH 0.2.2+ WebServer admits a request through. */
+interface RequestPeer {
+  readonly principal?: { readonly kind?: string }
+}
+
+/**
+ * Restrict a registered route to the Host owner.
+ *
+ * DSH 0.2.2 made authentication the default for WebServer routes and requires
+ * administrative handlers to check the admitted Peer themselves: an
+ * authenticated non-owner (for example a LiveShare `share-viewer`) must not
+ * read credits or change accounts and settings. Older hosts pass no Peer at
+ * all; there the per-handler loopback gate is the only guard, so an absent
+ * Peer is allowed rather than turning every route into a 403 on 0.2.1.
+ */
+export function ownerOnly(
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>,
+): (req: IncomingMessage, res: ServerResponse, peer?: RequestPeer) => Promise<void> {
+  return async (req, res, peer) => {
+    if (peer !== undefined && peer.principal?.kind !== 'owner') {
+      json(res, 403, { error: 'owner-required' })
+      return
+    }
+    await handler(req, res)
+  }
+}
+
 /** Mount the GET status route, the selection write route, the daily check-in route, and the account management routes. */
 export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatusRouteOptions): void {
   ctx.effect(() => {
@@ -758,61 +874,67 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
     const dispose = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_STATUS_PATH,
-      handler: codeBuddyStatusHandler(deps, creditsCache),
+      handler: ownerOnly(codeBuddyStatusHandler(deps, creditsCache)),
     })
     const disposeModels = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_MODELS_PATH,
-      handler: codeBuddyEnabledModelsHandler(deps),
+      handler: ownerOnly(codeBuddyEnabledModelsHandler(deps)),
+    })
+    const disposeCatalogRefresh = ctx.webServer.register({
+      kind: 'exact',
+      path: CODEBUDDY_CATALOG_REFRESH_PATH,
+      handler: ownerOnly(codeBuddyCatalogRefreshHandler(deps)),
     })
     const disposeDockPreference = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_DOCK_PREFERENCE_PATH,
-      handler: codeBuddyDockPreferenceHandler(deps),
+      handler: ownerOnly(codeBuddyDockPreferenceHandler(deps)),
     })
     const disposeEntrySwitches = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_ENTRY_SWITCHES_PATH,
-      handler: codeBuddyEntrySwitchesHandler(deps),
+      handler: ownerOnly(codeBuddyEntrySwitchesHandler(deps)),
     })
     const disposeCheckIn = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_CHECKIN_PATH,
-      handler: codeBuddyCheckInHandler(deps),
+      handler: ownerOnly(codeBuddyCheckInHandler(deps)),
     })
     const disposeLoginStart = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_LOGIN_START_PATH,
-      handler: codeBuddyLoginStartHandler(deps),
+      handler: ownerOnly(codeBuddyLoginStartHandler(deps)),
     })
     const disposeLoginPoll = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_LOGIN_POLL_PATH,
-      handler: codeBuddyLoginPollHandler(deps),
+      handler: ownerOnly(codeBuddyLoginPollHandler(deps)),
     })
     const disposeSwitch = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_SWITCH_ACCOUNT_PATH,
-      handler: codeBuddySwitchAccountHandler(deps),
+      handler: ownerOnly(codeBuddySwitchAccountHandler(deps)),
     })
     const disposeDelete = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_DELETE_ACCOUNT_PATH,
-      handler: codeBuddyDeleteAccountHandler(deps),
+      handler: ownerOnly(codeBuddyDeleteAccountHandler(deps)),
     })
     const disposeImport = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_IMPORT_ACCOUNT_PATH,
-      handler: codeBuddyImportAccountHandler(deps),
+      handler: ownerOnly(codeBuddyImportAccountHandler(deps)),
     })
     const disposeCreditStats = ctx.webServer.register({
       kind: 'exact',
       path: CODEBUDDY_CREDIT_STATS_PATH,
-      handler: codeBuddyCreditStatsHandler(deps),
+      handler: ownerOnly(codeBuddyCreditStatsHandler(deps)),
     })
     return () => {
       dispose()
       disposeModels()
+      disposeCatalogRefresh()
       disposeDockPreference()
       disposeEntrySwitches()
       disposeCheckIn()
@@ -1012,6 +1134,9 @@ export function codeBuddyLoginPollHandler(
         ...result.refreshExpiresAtMs !== undefined ? { refreshExpiresAtMs: result.refreshExpiresAtMs } : {},
       })
       await deps.accountStore.setActive(id)
+      // A fresh credential can change which models the upstream serves (or
+      // simply make the catalog reachable again after a signed-out boot).
+      void deps.refreshCatalog?.()
       json(res, 200, {
         done: true,
         account: toWebAccount({ ...stored, active: true }),
@@ -1187,6 +1312,9 @@ export function codeBuddyImportAccountHandler(
           : {},
       })
       await deps.accountStore.setActive(id)
+      // The new credential can unblock the catalog immediately; the periodic
+      // retry would otherwise take up to its backoff interval to notice.
+      void deps.refreshCatalog?.()
       // Seed the per-account credit cache with what the probe just read, so the
       // status refresh the client fires immediately afterwards reuses this
       // answer instead of racing a second upstream call (and instead of
@@ -1259,6 +1387,8 @@ export function codeBuddySwitchAccountHandler(
         json(res, 404, { error: 'account not found' })
         return
       }
+      // Another account may see a different server-side model roster.
+      void deps.refreshCatalog?.()
       json(res, 200, { ok: true })
     } catch (error: unknown) {
       json(res, 500, { error: safeMessage(error) })

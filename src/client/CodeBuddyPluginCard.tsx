@@ -11,12 +11,14 @@ import { IconChevronDownOutlineRegular } from '@deepseek-ai/dsh-client-ui-primit
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-settings-plugins/client'
 import {
+  CODEBUDDY_CATALOG_REFRESH_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_DOCK_SEGMENTS,
   CODEBUDDY_MODELS_PATH,
   CODEBUDDY_STATUS_PATH,
 } from '../status-paths.ts'
 import type {
+  CodeBuddyCatalogSource,
   CodeBuddyDockSegment,
   CodeBuddyWebModelBadge,
   CodeBuddyWebModelSelection,
@@ -139,8 +141,10 @@ function ModelOfferRow({ model, t }: {
  * landed. The draft seeds from the Host's answer, survives polls, and is
  * re-seeded only when the user saves or the Host's own selection changes.
  */
-function ModelSelection({ selection, onSaved, t }: {
+function ModelSelection({ selection, catalogSource, onSaved, t }: {
   selection: CodeBuddyWebModelSelection
+  /** Where the catalog came from; the static fallback gets a warning banner. */
+  catalogSource?: CodeBuddyCatalogSource | undefined
   /** Ask the card to re-read the status document after a landed write. */
   onSaved?: () => void
   t: CodeBuddyPluginCardInjected['t']
@@ -208,6 +212,17 @@ function ModelSelection({ selection, onSaved, t }: {
   const disabled = !selection.writable || saving
   return (
     <div className={css.quotaList}>
+      {catalogSource === 'fallback' ? (
+        <p className={css.bodyError} style={{ margin: 0 }}>{t('catalogFallbackNotice')}</p>
+      ) : null}
+      {selection.staleIds === undefined ? null : (
+        <p className={css.bodyError} style={{ margin: 0 }}>
+          {t('optionalModelsStale', {
+            count: String(selection.staleIds.length),
+            ids: selection.staleIds.join(', '),
+          })}
+        </p>
+      )}
       <p className={css.bodyText} style={{ margin: 0 }}>
         {selection.restricted ? t('optionalModelsHint') : t('optionalModelsAllHint')}
       </p>
@@ -272,6 +287,61 @@ function ModelSelection({ selection, onSaved, t }: {
         ? <p className={css.bodyText}>{t('optionalModelsEmptyWarning')}</p>
         : null}
       {error === undefined ? null : <p className={css.bodyError}>{t('optionalModelsSaveFailed', { message: error })}</p>}
+    </div>
+  )
+}
+
+/**
+ * The manual catalog refresh button.
+ *
+ * The catalog now keeps itself fresh (retry with backoff, then a TTL), but a
+ * user who just logged in or fixed a network problem should not have to wait
+ * for the timer: this runs one attempt immediately and re-reads the status
+ * document on success. The answer is deliberately not trusted for the new
+ * catalog itself — the status read is the single source of truth.
+ */
+function CatalogRefreshButton({ onRefreshed, t }: {
+  /** Re-read the status document after a successful attempt. */
+  onRefreshed?: () => void
+  t: CodeBuddyPluginCardInjected['t']
+}): React.ReactNode {
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState<string | undefined>(undefined)
+  const [done, setDone] = useState(false)
+
+  const run = async (): Promise<void> => {
+    setBusy(true)
+    setFailed(undefined)
+    setDone(false)
+    try {
+      const response = await fetch(CODEBUDDY_CATALOG_REFRESH_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        body: '{}',
+      })
+      const body: unknown = await response.json().catch(() => undefined)
+      const ok = (body as { ok?: unknown } | undefined)?.ok
+      const message = (body as { error?: unknown } | undefined)?.error
+      if (!response.ok || ok !== true) {
+        throw new Error(typeof message === 'string' ? message : `HTTP ${String(response.status)}`)
+      }
+      setDone(true)
+      onRefreshed?.()
+    } catch (cause: unknown) {
+      setFailed(cause instanceof Error ? cause.message : t('requestFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <button type="button" className={css.refresh} disabled={busy} onClick={() => { void run() }}>
+        {busy ? t('catalogRefreshing') : t('catalogRefresh')}
+      </button>
+      {done ? <span className={css.bodyText} style={{ margin: 0 }}>{t('catalogRefreshed')}</span> : null}
+      {failed === undefined ? null : <span className={css.bodyError} style={{ margin: 0 }}>{t('catalogRefreshFailed', { message: failed })}</span>}
     </div>
   )
 }
@@ -622,9 +692,19 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
                     onSaved={() => { void refresh() }}
                     t={t}
                   />
-                  <h3 style={quotaTitleStyle}>{t('modelsHeading')}</h3>
+                  <div className={css.bodyRow} style={{ marginBottom: 8 }}>
+                    <h3 style={{ ...quotaTitleStyle, margin: 0 }}>{t('modelsHeading')}</h3>
+                    {signedIn && status.catalogSource !== undefined
+                      ? <CatalogRefreshButton onRefreshed={() => { void refresh() }} t={t} />
+                      : null}
+                  </div>
                   {signedIn && status.selection !== undefined ? (
-                    <ModelSelection selection={status.selection} onSaved={() => { void refresh() }} t={t} />
+                    <ModelSelection
+                      selection={status.selection}
+                      catalogSource={status.catalogSource}
+                      onSaved={() => { void refresh() }}
+                      t={t}
+                    />
                   ) : null}
                   {signedIn && status.models !== undefined && status.models.length > 0 ? (
                     <div className={css.quotaList}>

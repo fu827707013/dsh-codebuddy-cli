@@ -1,6 +1,6 @@
 import { createServer, request } from 'node:http'
 import { describe, expect, it, afterEach } from 'vitest'
-import { filterEnabledModels, FALLBACK_CODEBUDDY_MODELS } from '../src/catalog.ts'
+import { CodeBuddyCatalog, filterEnabledModels, FALLBACK_CODEBUDDY_MODELS } from '../src/catalog.ts'
 import type { CodeBuddyModelInfo } from '../src/catalog.ts'
 import type { CodeBuddyCredential } from '../src/auth.ts'
 import type { CodeBuddyCredentialStore } from '../src/auth.ts'
@@ -48,13 +48,31 @@ describe('filterEnabledModels', () => {
     expect(filterEnabledModels(CATALOG, ['auto', 'retired-model']).map(entry => entry.id)).toEqual(['auto'])
   })
 
-  it('falls back to the whole catalog when the selection has gone entirely stale', () => {
-    expect(filterEnabledModels(CATALOG, ['retired-a', 'retired-b'])).toEqual(CATALOG)
+  it('serves no models when the selection has gone entirely stale, rather than widening to all', () => {
+    // #18: "my saved ids all disappeared upstream" must not mean "check every
+    // row and offer the whole roster". The card reports the unmatched ids and
+    // asks the user to re-pick; the picker stays empty until they do.
+    expect(filterEnabledModels(CATALOG, ['retired-a', 'retired-b'])).toEqual([])
   })
 
   it('narrows the real fallback roster', () => {
     const kept = filterEnabledModels(FALLBACK_CODEBUDDY_MODELS, ['glm-5.3', 'hy4-preview'])
     expect(kept.map(entry => entry.id)).toEqual(['hy4-preview', 'glm-5.3'])
+  })
+})
+
+describe('CodeBuddyCatalog provenance', () => {
+  it('starts as the static fallback with no fetch timestamp', () => {
+    const catalog = new CodeBuddyCatalog()
+    expect(catalog.meta()).toEqual({ source: 'fallback' })
+    expect(catalog.current()).toBe(FALLBACK_CODEBUDDY_MODELS)
+  })
+
+  it('records an upstream answer and its fetch time', () => {
+    const catalog = new CodeBuddyCatalog()
+    catalog.set(CATALOG, 1_700_000_000_000)
+    expect(catalog.meta()).toEqual({ source: 'upstream', fetchedAt: 1_700_000_000_000 })
+    expect(catalog.current()).toEqual(CATALOG)
   })
 })
 
@@ -118,6 +136,49 @@ describe('status document selection block', () => {
     const document = await codeBuddyWebStatus(deps({ writable: false }))
     if (document.status !== 'signed-in') throw new Error('expected signed-in')
     expect(document.selection?.writable).toBe(false)
+  })
+
+  it('marks an entirely stale selection as restricted, with no boxes checked (#18)', async () => {
+    const document = await codeBuddyWebStatus(deps({ enabled: ['retired-a', 'retired-b'] }))
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.selection?.restricted).toBe(true)
+    expect(document.selection?.choices.map(choice => [choice.id, choice.enabled])).toEqual([
+      ['auto', false], ['glm-5.3', false], ['hy3', false],
+    ])
+    expect(document.selection?.staleIds).toEqual(['retired-a', 'retired-b'])
+  })
+
+  it('reports only the saved ids the catalog does not carry, deduplicated', async () => {
+    const document = await codeBuddyWebStatus(deps({ enabled: ['auto', 'retired-a', 'retired-a'] }))
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.selection?.restricted).toBe(true)
+    expect(document.selection?.staleIds).toEqual(['retired-a'])
+  })
+
+  it('does not judge the selection against the static fallback (#18)', async () => {
+    // A fallback roster may predate the ids the user saved. Treating a miss as
+    // "the user wants nothing" would empty the picker on every offline start;
+    // treat the fallback as advisory instead and let the card flag its age.
+    const document = await codeBuddyWebStatus({
+      ...deps({ enabled: ['retired-a', 'retired-b'] }),
+      catalogMeta: () => ({ source: 'fallback' as const }),
+    })
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.selection?.restricted).toBe(false)
+    expect(document.selection?.choices.every(choice => choice.enabled)).toBe(true)
+    expect(document.selection?.staleIds).toBeUndefined()
+    expect(document.catalogSource).toBe('fallback')
+    expect(document.catalogFetchedAt).toBeUndefined()
+  })
+
+  it('carries upstream catalog provenance into the status document', async () => {
+    const document = await codeBuddyWebStatus({
+      ...deps({ enabled: ['auto'] }),
+      catalogMeta: () => ({ source: 'upstream' as const, fetchedAt: 1_700_000_000_000 }),
+    })
+    if (document.status !== 'signed-in') throw new Error('expected signed-in')
+    expect(document.catalogSource).toBe('upstream')
+    expect(document.catalogFetchedAt).toBe(1_700_000_000_000)
   })
 })
 

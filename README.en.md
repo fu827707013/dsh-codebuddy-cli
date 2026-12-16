@@ -17,17 +17,19 @@ Reuse the CodeBuddy CLI (CodeBuddy Code) sign-in to bring its models (GLM-5.3, G
 - **Account switching**: the Accounts tab lists every stored account with the active one marked **Current**; one click switches the plugin to that account — models, credit and check-in all follow the switched account immediately. With no OAuth-added account the original behavior is preserved (follow the CLI sign-in).
 - **Credit statistics**: the Credit statistics tab aggregates official request usage across all accounts — a summary of remaining/today/7-day/month usage, a daily stacked trend chart (hover a column to see that day's per-model usage), a per-model breakdown, and a credit-package / request-usage detail panel. Each card has its own account filter and range switch (30 days / today / 7 days / this month).
 - **Status card**: Settings → Plugins → DSH CodeBuddy CLI Connect shows the account, token expiry, remaining credit, and the models currently on a promo. The body is organized into four tabs — Accounts, Available models, Credit statistics, Remaining credit — with the remaining-credit tab switchable per account.
-- **Available models**: the same settings card lets you check which models the model pickers offer (setting `enabledModels`). CodeBuddy ships 15+ models and listing all of them fills the picker; uncheck the ones you do not use and only your own shortlist remains. Unchecking only stops a model from being *offered* — sessions and agent presets already pinned to it keep working — and checking nothing is the same as offering everything.
+- **Available models**: the same settings card lets you check which models the model pickers offer (setting `enabledModels`). CodeBuddy ships 15+ models and listing all of them fills the picker; uncheck the ones you do not use and only your own shortlist remains. Unchecking only stops a model from being *offered* — sessions and agent presets already pinned to it keep working — and checking nothing is the same as offering everything. When none of the saved model ids exist in the current catalog (retired/renamed upstream, or migrated from an old config), the plugin no longer treats that as "nothing selected" and widens to every model: the selection stays empty, the card lists the unknown ids, and you re-check what you want (#18).
 
 ## Install
 
 Prerequisite: the CodeBuddy CLI is installed and signed in (the plugin reuses that sign-in).
 
-This plugin targets **DSH `0.2.1-rc.2` and above** (below `0.3.0`).
+This plugin targets **DSH `0.2.1-rc.2` and above** (below `0.4.0`, including the `0.3.0` line).
 
 Since `0.4.0` it supports only that generation: DSH `0.2.1` removed both settings installers (`installSettingsSection` / `settings.installSection`) in favour of managed forms derived from the plugin's Loader-entry Config schema, moved the `settings.plugins.tab` slot type into the settings shell, and made `SettingsForms` inject `configEditor` / `profileContext`. The plugin follows that contract and declares its host range through `engines.dsh`.
 
 **Still on DSH `0.1.x`? Install `0.3.0` instead** (`npm i dsh-codebuddy-cli@0.3.0`): that release carries the three-generation compatibility layer and runs on `0.1.2`, `0.1.5` and `0.1.7+`. Newer releases no longer support older hosts, and vice versa.
+
+`0.4.16` fixes two issues: the model catalog was fetched only once at startup and a failed fetch left the static fallback serving indefinitely with no provenance ([#18](https://github.com/fu827707013/dsh-codebuddy-cli/issues/18)), and DSH 0.3.0's new required `requestImageBudgetCount` was missing from the hand-built provider profile, making every image-bearing request fail with `INVALID_ATTACHMENT_REF` ([#22](https://github.com/fu827707013/dsh-codebuddy-cli/issues/22)). The catalog now refreshes on a TTL, retries with backoff and can be refreshed manually; an `enabledModels` selection that matches nothing in the catalog is no longer treated as unset. `engines.dsh` now covers DSH `<0.4.0` (including the 0.3.x line).
 
 ```sh
 # Web (recommended, ships prebuilt artifacts)
@@ -92,7 +94,7 @@ dsh plugin --profile web exec dsh-codebuddy-cli logout                          
 
 - Verified on the **Windows** DSH Web profile (`0.2.1-rc.2`, Node 22+); macOS and Linux follow the same directory-probing logic but are untested. Under WSL the Windows environment variables must be visible, or set `CODEBUDDY_CLI_AUTH_FILE` explicitly.
 - Relies on the CodeBuddy CLI's client interface (not an official open API); CLI updates may require plugin adjustments.
-- The model list comes from the server and is refreshed on every DSH start; if that fetch fails the plugin falls back to its built-in static list (15 models) so models are selectable from the first launch.
+- The model list comes from the server: fetched at startup and refreshed on a TTL afterwards. A failed fetch retries with backoff; meanwhile the plugin serves its built-in static list (15 models) and the card marks it as the static fallback. The fallback never decides whether a saved `enabledModels` selection is stale, and the Available models tab has a **Refresh catalog** button for an immediate retry without restarting DSH (#18).
 
 ## Disclaimer
 

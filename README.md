@@ -19,13 +19,13 @@
 - **对话内积分条**：输入框正下方（统计条旁）显示一行，默认由「剩余积分 + Provider 名」组成（如 `积分 1,642 · Provider CodeBuddy`），点击弹出明细面板，可查看合计积分、各套餐剩余进度与当前模型倍率，支持手动刷新。显示哪些段落可在「可选模型」页顶部「输入框积分条」里逐项勾选：**剩余积分**、**Provider 名**（默认都开）、**模型名**、**每次调用积分倍率**（默认都关）。默认勾选 Provider 名，是因为模型选择器只显示模型、不显示它来自哪个 Provider。模型名与倍率默认关闭，是因为它们在选择器里已经显示，再重复一遍会把同一行的会话统计（轮次、token）挤成省略号。勾选只是「允许显示」：通用模型目录没有倍率字段时不会臆造倍率，选到别的 Provider 时也不会显示 CodeBuddy 的积分。加载中 / 未登录 / 积分查询失败各有独立文案，整行不会塌陷。切到其它 provider（如 llm-pi-ai）时默认显示 `Provider llm-pi-ai`，可用「切换到其它 provider 时也显示这一行」开关整体关闭（**默认开启**，即保持显示）（[#6](https://github.com/fu827707013/dsh-codebuddy-cli/issues/6)、[#14](https://github.com/fu827707013/dsh-codebuddy-cli/issues/14)）。
 - **每日签到**：设置 → 插件 → DSH CodeBuddy CLI Connect 卡片的「账号」行提供「签到」按钮，点击即调用 CodeBuddy 每日签到接口领取积分，结果显示在按钮旁：签到成功 / 今天已签到 / 失败原因。仅中国大陆 CodeBuddy 账号支持（workbuddy.ai 全球账号返回不支持）；签到复用插件本地登录态，浏览器端不接触令牌。
 - **信息查看**：设置 → 插件 → DSH CodeBuddy CLI Connect 卡片，可查看账号信息、令牌有效期、剩余积分，以及当前有优惠的模型。卡片正文分为「账号管理」「可选模型」「积分统计」「剩余积分」四个分区，账号信息常驻顶部，其余分区按需展开。
-- **可选模型**：同一张设置卡片里可勾选要在模型选择器中出现的模型（配置项 `enabledModels`）。CodeBuddy 的模型有 15 个以上，默认全部列出会把选择器塞满；勾掉不常用的即可让选择器只留下自己要用的几个。未勾选的模型只是不再被"推荐"，已经选定它的会话、agent 预设仍可继续使用，不会中断；不勾任何模型等同于提供全部模型。
+- **可选模型**：同一张设置卡片里可勾选要在模型选择器中出现的模型（配置项 `enabledModels`）。CodeBuddy 的模型有 15 个以上，默认全部列出会把选择器塞满；勾掉不常用的即可让选择器只留下自己要用的几个。未勾选的模型只是不再被"推荐"，已经选定它的会话、agent 预设仍可继续使用，不会中断；不勾任何模型等同于提供全部模型。若保存的 model id 在当前目录里一个都找不到（上游下架/改名、从旧配置迁移），插件不再把它当成"没做选择"而放开全部，也不会把未勾选的模型勾上：选择保持为空，卡片列出失效的 id，让你重新勾选保存（#18）。
 
 ## 安装
 
 前置：已安装 CodeBuddy CLI 并登录（插件复用 CLI 的登录状态，重新登录自动跟随）。
 
-本插件面向 **DSH `0.2.1-rc.2` 及以上**（`<0.3.0`）。
+本插件面向 **DSH `0.2.1-rc.2` 及以上**（`<0.4.0`，含 `0.3.0` 系列）。
 
 `0.4.0` 起只支持这一代宿主：DSH `0.2.1` 移除了两代设置安装器（`installSettingsSection` / `settings.installSection`），改为依据插件 Loader 入口的 Config schema 推导托管表单，并把 `settings.plugins.tab` 插槽的类型声明挪到了 settings shell；`SettingsForms` 服务也新增了 `configEditor` / `profileContext` 两个必需注入。插件已按这套约定重写，并通过 `engines.dsh` 声明适用的宿主范围。
 
@@ -34,6 +34,8 @@
 `0.4.7` 起移除了最后两处对旧宿主的死兼容：pre-0.1.7 的 `settings.plugin.item` 插槽别名注册，以及其配套的 `as never` 类型豁免。这两个名字在 `0.2.1-rc.2` 以上的宿主里既没有声明也没有渲染点，保留它们只会让注册表多一条永远不会被调用的条目。若你的 DSH 版本低于该范围，请按上一段安装 `0.3.0`。
 
 `0.4.9` 新增侧边栏入口，解决"设置卡片在某些部署里彻底不渲染"（[#17](https://github.com/fu827707013/dsh-codebuddy-cli/issues/17)）：点侧栏的「CodeBuddy CLI」行，配置页直接在主区域打开。这条入口特意选了宿主自己声明的两个槽（`sidebar.panellist` 由 `ui-sidebar` 声明、`main` 由 `ui-layout` 声明），不使用可被第三方 bundle 关闭的 `ui-settings-plugins`——在那类部署上，原有的设置卡片与插件页配置区会一起消失且不报错。三个入口并列保留，互不冲突。
+
+`0.4.16` 修复了两处问题：模型目录只在启动时拉取一次、失败后静态兜底常驻且不可识别（[#18](https://github.com/fu827707013/dsh-codebuddy-cli/issues/18)），以及 DSH 0.3.0 新增的 `requestImageBudgetCount` 没有在手工构造的 provider profile 里提供，导致带图请求报 `INVALID_ATTACHMENT_REF`（[#22](https://github.com/fu827707013/dsh-codebuddy-cli/issues/22)）。模型目录现在按 TTL 刷新、失败退避重试、可手动刷新；`enabledModels` 与目录零交集时不再当作未设置。engines 同步放宽到 DSH `<0.4.0`（含 0.3.x）。
 
 `0.4.8` 修掉了一个会让请求直接失败的思考强度缺陷：`off` 曾被映射成字符串 `'off'`，而 pi-ai 会把映射表里的字符串原样发送，于是**不选思考强度（Default）时**实际发出了 `reasoning_effort: "off"`。CodeBuddy 的档位只有 `low/medium/high/xhigh/max`，收到 `"off"` 就返回 `code 11150`，整轮对话失败。现在 `off` 恒为 `null`（即不发送该字段，由模型使用自己的默认档位），选择器里也不再出现 `off`。同一版还增加了转发前的兜底：任何不在上游词表内的 `reasoning_effort` 都会被丢弃，避免将来退化成一整轮报错。
 
@@ -100,7 +102,7 @@ dsh plugin --profile web exec dsh-codebuddy-cli logout                          
 
 - 在 **Windows** 的 DSH Web profile（`0.2.1-rc.2`、Node 22+）下验证通过；macOS / Linux 走同样的目录探测逻辑但未做实测。WSL 需保证 Windows 环境变量可见，否则请用 `CODEBUDDY_CLI_AUTH_FILE` 指定实际位置。
 - 依赖 CodeBuddy CLI 的客户端接口（非官方开放 API），CLI 更新后插件可能需要随之调整。
-- 模型清单以每次启动 DSH 时拉取的服务端数据为准；拉取失败时回退到内置的静态清单（15 个模型），保证首次进入即可选模型。
+- 模型清单以服务端数据为准，插件启动时拉取，成功后按 TTL 自动刷新；拉取失败时按退避间隔重试，期间回退到内置的静态清单（15 个模型）并在卡片上标注「静态兜底」。静态兜底不参与 `enabledModels` 的失效判定；「可选模型」页提供「刷新模型目录」按钮，可立即重试，不必重启 DSH（#18）。
 - 粘贴 Token 添加账号**不适用于**密码登录与企业 SSO：这两种方式都必须走浏览器交互，Token 无法替代。同时，若服务端已把该会话标记为失效（返回 `12153 Offline user session not found`），则 `access_token` 与 `refresh_token` 会一起失效，只能重新登录后再粘贴。
 - 粘贴的 Token 以明文保存在本机 `$DSH_HOME/.codebuddy-cli-accounts.json`（权限 `600`），请勿把该文件提交到版本库或分享给他人；使用他人的 Token 会消耗对方账号的额度。
 - 上游在每次刷新时**轮换 `refresh_token`，且旧值在服务端仍保持有效**。因此若同一个 `refresh_token` 被多个客户端（例如另一个脚本或另一台机器）同时使用，各方各自轮换出的新值互不知情，会持续互相作废。请确保一个账号的 Token 只被一处使用。

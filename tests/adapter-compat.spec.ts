@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { assertImageBudgets, REQUEST_IMAGE_BUDGETS } from '../src/adapter.ts'
 
 /**
  * Dual-host compatibility guard for the `llm-pi-ai` resolved profile.
@@ -94,5 +95,52 @@ describe('pi-ai host contract', () => {
 
   it('documents the failure the modelErrors field prevents', () => {
     expect(adapterSource).toContain("reading 'get'")
+  })
+})
+
+describe('image request budget profile (#22)', () => {
+  it('carries every field DSH 0.3.0 reads, including requestImageBudgetCount', () => {
+    const literal = objectLiteralAfter('const profileFields =')
+    // The budgets ride the literal through the spread; the object itself carries
+    // every field both host generations read.
+    expect(literal).toContain('...REQUEST_IMAGE_BUDGETS')
+    for (const field of [
+      'maxRequestImageBytes',
+      'maxRequestImages',
+      'imageOffloadCountQuantum',
+      'requestImageBudgetCount',
+      'requestImagePixelBudget',
+      'requestImageMaxBytes',
+      'maxImageBytes',
+    ]) {
+      expect(REQUEST_IMAGE_BUDGETS, `missing ${field}`).toHaveProperty(field)
+    }
+  })
+
+  it('resolves the host formula to a positive integer rather than NaN', () => {
+    // Mirrors dsh-llm-pi-ai 0.3.0's resolveImageRequestBudget:
+    //   allocatedBytes = floor(maxRequestImageBytes / requestImageBudgetCount / 4) * 3
+    //   maxImageBytes  = min(allocatedBytes, maxImageBytes ?? catalog ?? 1 MiB)
+    // Before the fix requestImageBudgetCount was undefined and every step was NaN,
+    // so attachment-local rejected the image with INVALID_ATTACHMENT_REF.
+    const allocatedBytes = Math.floor(
+      REQUEST_IMAGE_BUDGETS.maxRequestImageBytes / REQUEST_IMAGE_BUDGETS.requestImageBudgetCount / 4,
+    ) * 3
+    const maxImageBytes = Math.min(allocatedBytes, REQUEST_IMAGE_BUDGETS.maxImageBytes)
+    expect(Number.isSafeInteger(maxImageBytes)).toBe(true)
+    expect(maxImageBytes).toBe(786_432)
+  })
+
+  it('names the missing field instead of letting NaN reach the host', () => {
+    const { requestImageBudgetCount: _ignored, ...withoutCount } = REQUEST_IMAGE_BUDGETS
+    expect(() => { assertImageBudgets(withoutCount) })
+      .toThrow(/image budget requestImageBudgetCount is missing/u)
+  })
+
+  it('rejects a non-positive or non-integer value with the field name', () => {
+    expect(() => { assertImageBudgets({ ...REQUEST_IMAGE_BUDGETS, maxImageBytes: 0 }) })
+      .toThrow(/image budget maxImageBytes must be a positive safe integer/u)
+    expect(() => { assertImageBudgets({ ...REQUEST_IMAGE_BUDGETS, requestImageBudgetCount: 1.5 }) })
+      .toThrow(/image budget requestImageBudgetCount must be a positive safe integer/u)
   })
 })

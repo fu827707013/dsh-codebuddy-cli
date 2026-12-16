@@ -11,6 +11,7 @@ import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-attachment'
 import { CodeBuddyCredentialStore } from './auth.ts'
 import { CodeBuddyCatalog } from './catalog.ts'
+import { createCatalogRefreshLoop } from './catalog-refresh.ts'
 import { createCodeBuddyAdapter, CODEBUDDY_PROVIDER } from './adapter.ts'
 import { createCodeBuddyShim } from './shim.ts'
 import { CodeBuddyUpstreamClient } from './upstream.ts'
@@ -23,6 +24,7 @@ import { installSettingsSectionCompat, resolveSettingsNamespaceCompat } from './
 import { CODEBUDDY_DOCK_SEGMENTS } from './status-paths.ts'
 import type { CodeBuddyDockSegment } from './status-paths.ts'
 import type { CodeBuddyEntrySwitches } from './status-paths.ts'
+import type { CodeBuddyCatalogRefreshResult } from './status-paths.ts'
 
 export { CODEBUDDY_PROVIDER, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, createCodeBuddyAdapter, type CodeBuddyAdapter } from './adapter.ts'
 export { createCodeBuddyShim, type CodeBuddyShim } from './shim.ts'
@@ -264,6 +266,50 @@ export function apply(ctx: Context, rawConfig: Config): void {
   })
   const catalog = new CodeBuddyCatalog()
   const shim = createCodeBuddyShim({ store, client, catalog, logger: ctx.logger })
+  /**
+   * The adapter snapshot invalidator, filled once the adapter is constructed.
+   * The refresh loop can run before that (it starts only after registration,
+   * but the wiring is created earlier so the status route can reach it).
+   */
+  let invalidate: (() => void) | undefined
+
+  /**
+   * Keep the catalog fresh for the life of the plugin.
+   *
+   * A failed first fetch used to leave the static fallback serving until the
+   * next host restart; the loop retries with backoff, refreshes on a TTL after
+   * success, and lets the card trigger an immediate attempt (#18).
+   */
+  const catalogRefresh = createCatalogRefreshLoop({
+    fetch: async () => {
+      const credential = await store.current()
+      // Signed out is not a fetch failure: there is simply nothing to fetch
+      // with yet. The loop checks again on its base interval.
+      if (credential === undefined) return undefined
+      return client.fetchModels(credential)
+    },
+    apply: (models, fetchedAt) => {
+      catalog.set(models, fetchedAt)
+      invalidate?.()
+    },
+    onError: (error, attempt) => {
+      ctx.logger.warn(
+        `dsh-codebuddy-cli: dynamic model catalog unavailable (attempt ${String(attempt)}); serving the static fallback list`,
+        error,
+      )
+    },
+  })
+
+  /** Manual refresh route answer: one immediate attempt plus its failure detail. */
+  const refreshCatalog = async (): Promise<CodeBuddyCatalogRefreshResult> => {
+    const ok = await catalogRefresh.refresh()
+    if (ok) return { ok: true }
+    const error = catalogRefresh.lastError()
+    return {
+      ok: false,
+      error: error ?? 'catalog refresh did not produce an upstream catalog',
+    }
+  }
 
   // The authoritative configuration read. The settings document is the source
   // of truth once it exists, so read the live section on every call rather than
@@ -376,6 +422,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
     store,
     client,
     models: () => catalog.current(),
+    catalogMeta: () => catalog.meta(),
+    refreshCatalog,
     enabledModels,
     setEnabledModels,
     showDockOnOtherProviders,
@@ -409,6 +457,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
   let stopped = false
   ctx.effect(() => () => {
     stopped = true
+    catalogRefresh.stop()
     void shim.close()
     void clearHostHeartbeat()
   })
@@ -417,7 +466,6 @@ export function apply(ctx: Context, rawConfig: Config): void {
     .then(() => {
       if (stopped) return
 
-      let invalidate: (() => void) | undefined
       try {
         // Constructed only once the listener holds a port: the provider's
         // models read the shim origin at construction time.
@@ -474,21 +522,9 @@ export function apply(ctx: Context, rawConfig: Config): void {
         return
       }
 
-      void (async () => {
-        try {
-          const credential = await store.current()
-          if (credential === undefined || stopped) return
-          const models = await client.fetchModels(credential)
-          if (stopped) return
-          catalog.set([...models])
-          invalidate?.()
-        } catch (error: unknown) {
-          ctx.logger.warn(
-            'dsh-codebuddy-cli: dynamic model catalog unavailable; serving the static fallback list',
-            error,
-          )
-        }
-      })()
+      // Start the catalog loop now that the provider snapshot exists to
+      // invalidate. It fetches immediately, then retries/refreshes on its own.
+      void catalogRefresh.refresh()
     })
     .catch((error: unknown) => {
       ctx.logger.error('dsh-codebuddy-cli: loopback endpoint failed to start; provider not registered', error)
