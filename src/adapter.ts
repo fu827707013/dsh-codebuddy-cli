@@ -187,11 +187,27 @@ export interface CodeBuddyAdapterOptions {
    * empty answer) offers the whole catalog; see {@link filterEnabledModels}.
    * Read live rather than captured so a settings edit applies to the next
    * picker read without re-registering the provider.
-   */
+  */
   enabledModels?: () => readonly string[] | undefined
+  /**
+   * Read per-model local limit overrides at call time, keyed by model id.
+   * Values only ever narrow the catalog; see {@link narrowedModelLimit}.
+   */
+  modelOverrides?: () => CodeBuddyModelOverrides | undefined
   /** Resolve the durable attachment service at request time, when present. */
   resolveAttachments?: () => AttachmentStore | undefined
 }
+
+/** Per-model local overrides of the catalog-advertised limits. */
+export interface CodeBuddyModelOverride {
+  /** A lower context window, in tokens; values at or above the catalog value are ignored. */
+  contextWindow?: number
+  /** A lower per-request output cap; values at or above the catalog value are ignored. */
+  maxTokens?: number
+}
+
+/** Per-model overrides keyed by model id. */
+export type CodeBuddyModelOverrides = Readonly<Record<string, CodeBuddyModelOverride>>
 
 /** What {@link createCodeBuddyAdapter} hands back. */
 export interface CodeBuddyAdapter {
@@ -271,8 +287,26 @@ export function reasoningFields(info: CodeBuddyModelInfo): { reasoning: boolean;
   return { reasoning: true, thinkingLevelMap: map as ThinkingLevelMap }
 }
 
+/**
+ * Narrow one catalog limit with a user override.
+ *
+ * The catalog value is what the CodeBuddy endpoint actually accepts, so an
+ * override may only LOWER it. A missing, malformed (zero/negative/fractional)
+ * or non-narrowing value is ignored: advertising a larger window would only
+ * make DSH size its compaction threshold for a context the route rejects.
+ *
+ * @param catalogValue - the value the catalog declares.
+ * @param override - the user's requested value, if any.
+ * @returns the effective value.
+ */
+export function narrowedModelLimit(catalogValue: number, override: number | undefined): number {
+  if (override === undefined) return catalogValue
+  if (!Number.isSafeInteger(override) || override <= 0) return catalogValue
+  return override < catalogValue ? override : catalogValue
+}
+
 /** Build one pi-ai model descriptor pointing at the loopback shim. */
-function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
+function toPiModel(info: CodeBuddyModelInfo, baseUrl: string, override?: CodeBuddyModelOverride): Model<Api> {
   return {
     id: info.id,
     name: info.name,
@@ -282,8 +316,8 @@ function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
     input: info.supportsImages === true ? ['text', 'image'] : ['text'],
     ...reasoningFields(info),
     cost: NO_COST,
-    contextWindow: info.contextWindow,
-    maxTokens: info.maxTokens,
+    contextWindow: narrowedModelLimit(info.contextWindow, override?.contextWindow),
+    maxTokens: narrowedModelLimit(info.maxTokens, override?.maxTokens),
   } as unknown as Model<Api>
 }
 
@@ -293,7 +327,7 @@ function toPiModel(info: CodeBuddyModelInfo, baseUrl: string): Model<Api> {
  * ephemeral port applies from the first snapshot after startup.
  */
 export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBuddyAdapter {
-  const { shim, store, catalog, enabledModels, resolveAttachments } = options
+  const { shim, store, catalog, enabledModels, modelOverrides, resolveAttachments } = options
   // Fail before the provider exists rather than on the first image request:
   // the host reads these fields for every image-bearing turn.
   assertImageBudgets()
@@ -302,7 +336,8 @@ export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBu
     // The OpenAI SDK pi-ai drives appends `/chat/completions` to baseURL,
     // so the shim's routes line up with the `/v1` prefix in place.
     const baseUrl = `${shim.baseUrl()}/v1`
-    return catalog.current().map(info => toPiModel(info, baseUrl))
+    const overrides = modelOverrides?.()
+    return catalog.current().map(info => toPiModel(info, baseUrl, overrides?.[info.id]))
   }
 
   const base = createProvider({

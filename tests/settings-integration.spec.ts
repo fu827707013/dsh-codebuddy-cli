@@ -164,4 +164,34 @@ describe('CodeBuddy Host settings integration', () => {
     await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: ['retired-a', 'retired-b'] })
     expect((await ctx.llm.listModels('codebuddy-cli')).length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
   })
+
+  it('applies per-model contextWindow overrides from settings and only allows narrowing (#19)', async () => {
+    root = await mkdtemp(join(tmpdir(), 'dsh-codebuddy-cli-overrides-'))
+    vi.stubEnv('DSH_HOME', root)
+    vi.stubEnv('CODEBUDDY_CLI_AUTH_FILE', join(root, 'missing-cli-auth.info'))
+    const ctx = new Context()
+    context = ctx
+    await ctx.plugin(LlmRuntime)
+    mountMemorySettings(ctx)
+    await ctx.plugin(CodeBuddy, {})
+
+    await vi.waitFor(() => {
+      expect(ctx.llm.listProviders().map(provider => provider.id)).toContain('codebuddy-cli')
+    })
+
+    expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'glm-5.3')).context?.contextWindow).toBe(1_000_000)
+
+    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, {
+      modelOverrides: { 'glm-5.3': { contextWindow: 330_000 } },
+    })
+    expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'glm-5.3')).context?.contextWindow).toBe(330_000)
+    // Other models keep their catalog value.
+    expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'kimi-k3-1')).context?.contextWindow).toBe(1_000_000)
+
+    // An override at or above the catalog value is ignored (only narrowing).
+    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, {
+      modelOverrides: { 'glm-5.3': { contextWindow: 2_000_000 } },
+    })
+    expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'glm-5.3')).context?.contextWindow).toBe(1_000_000)
+  })
 })

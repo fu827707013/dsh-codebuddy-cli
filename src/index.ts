@@ -16,6 +16,7 @@ import { CodeBuddyCredentialStore } from './auth.ts'
 import { CodeBuddyCatalog } from './catalog.ts'
 import { createCatalogRefreshLoop } from './catalog-refresh.ts'
 import { createCodeBuddyAdapter, CODEBUDDY_PROVIDER } from './adapter.ts'
+import type { CodeBuddyModelOverride } from './adapter.ts'
 import { createCodeBuddyShim } from './shim.ts'
 import { CodeBuddyUpstreamClient } from './upstream.ts'
 import { registerCodeBuddyStatusRoute } from './web-status.ts'
@@ -29,7 +30,7 @@ import type { CodeBuddyDockSegment } from './status-paths.ts'
 import type { CodeBuddyEntrySwitches } from './status-paths.ts'
 import type { CodeBuddyCatalogRefreshResult } from './status-paths.ts'
 
-export { CODEBUDDY_PROVIDER, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, createCodeBuddyAdapter, type CodeBuddyAdapter } from './adapter.ts'
+export { CODEBUDDY_PROVIDER, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, createCodeBuddyAdapter, type CodeBuddyAdapter, type CodeBuddyModelOverride } from './adapter.ts'
 export { createCodeBuddyShim, type CodeBuddyShim } from './shim.ts'
 export {
   FALLBACK_CODEBUDDY_MODELS,
@@ -153,6 +154,16 @@ export interface Config {  /** Explicit CodeBuddy CLI auth-file path, overriding
    */
   enabledModels?: string[]
   /**
+   * Per-model local limit overrides, keyed by model id.
+   *
+   * Each value may lower the catalog-advertised `contextWindow` and/or
+   * `maxTokens` for one model. Values at or above the catalog value (and
+   * malformed values) are ignored: the upstream only accepts its own declared
+   * window. A lower contextWindow only changes DSH's local compaction/token
+   * pressure threshold — the upstream request is unchanged.
+   */
+  modelOverrides?: Record<string, CodeBuddyModelOverride>
+  /**
    * Whether the composer credit line stays visible on a foreign provider.
    *
    * The row is meant for CodeBuddy credit, so it only carries a figure while a
@@ -234,6 +245,10 @@ function unwrapConfig(value: unknown): Config {
 export const Config: z<Config> = z.object({
   authFile: z.string().description('CodeBuddy CLI auth file (defaults to the CLI\'s own location)').volatile(),
   enabledModels: z.array(z.string()).description('Model ids offered in the model pickers (empty means every model)').volatile(),
+  modelOverrides: z.dict(z.object({
+    contextWindow: z.number().step(1).min(1).description('Lower context window in tokens (values at or above the catalog value are ignored)'),
+    maxTokens: z.number().step(1).min(1).description('Lower per-request output cap (values at or above the catalog value are ignored)'),
+  })).description('Per-model limit overrides keyed by model id').default({}).volatile(),
   showDockOnOtherProviders: z.boolean()
     .description('Keep the composer credit line visible while another provider (not CodeBuddy) is selected')
     .default(true)
@@ -483,6 +498,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
           store,
           catalog,
           enabledModels,
+          modelOverrides: () => current().modelOverrides,
           resolveAttachments: () => ctx.get('attachments'),
         })
         invalidate = codebuddy.invalidate

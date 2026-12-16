@@ -4,38 +4,6 @@ import { PiAiAdapter } from "@deepseek-ai/dsh-llm-pi-ai";
 import { Context } from "@deepseek-ai/cordis";
 import { SettingsNamespace } from "@deepseek-ai/dsh-settings";
 import { AttachmentStore } from "@deepseek-ai/dsh-attachment";
-//#region src/status-paths.d.ts
-/**
- * One piece of the composer credit line.
- *
- * Declared here rather than imported from `index.ts` because this module is the
- * wire contract the browser half reads: it must stay free of host-side imports
- * (the client bundle would otherwise pull the whole provider in). `index.ts`
- * derives its schema from this list, so the two cannot drift.
- */
-declare const CODEBUDDY_DOCK_SEGMENTS: readonly ["credit", "provider", "model", "rate"];
-type CodeBuddyDockSegment = (typeof CODEBUDDY_DOCK_SEGMENTS)[number];
-/** Daily check-in outcome status, already mapped for display. */
-type CodeBuddyCheckInStatus = 'ok' | 'already' | 'failed';
-/**
- * The daily check-in answer the card renders. `message` is upstream text
- * (success confirmation, the "already" reason, or a failure detail) and is
- * shown verbatim next to the localized status.
- */
-interface CodeBuddyCheckInOutcome {
-  status: CodeBuddyCheckInStatus;
-  message: string;
-}
-/**
- * Where the served model catalog came from.
- *
- * `fallback` is the bundled static roster captured at build time. It only
- * serves while the first upstream fetch has not succeeded (offline, an expired
- * token, a transient upstream error), and it may be months out of date: the
- * card says so rather than presenting it as a normal catalog.
- */
-type CodeBuddyCatalogSource = 'fallback' | 'upstream';
-//#endregion
 //#region src/client-identity.d.ts
 /**
  * CodeBuddy client identity: the headers the upstream uses to attribute a
@@ -132,6 +100,38 @@ declare function clientIdentityHeaders(identity: CodeBuddyClientIdentity): Recor
  * @returns the resolved identity.
  */
 declare function resolveClientIdentity(explicitPath?: string): Promise<CodeBuddyClientIdentity>;
+//#endregion
+//#region src/status-paths.d.ts
+/**
+ * One piece of the composer credit line.
+ *
+ * Declared here rather than imported from `index.ts` because this module is the
+ * wire contract the browser half reads: it must stay free of host-side imports
+ * (the client bundle would otherwise pull the whole provider in). `index.ts`
+ * derives its schema from this list, so the two cannot drift.
+ */
+declare const CODEBUDDY_DOCK_SEGMENTS: readonly ["credit", "provider", "model", "rate"];
+type CodeBuddyDockSegment = (typeof CODEBUDDY_DOCK_SEGMENTS)[number];
+/** Daily check-in outcome status, already mapped for display. */
+type CodeBuddyCheckInStatus = 'ok' | 'already' | 'failed';
+/**
+ * The daily check-in answer the card renders. `message` is upstream text
+ * (success confirmation, the "already" reason, or a failure detail) and is
+ * shown verbatim next to the localized status.
+ */
+interface CodeBuddyCheckInOutcome {
+  status: CodeBuddyCheckInStatus;
+  message: string;
+}
+/**
+ * Where the served model catalog came from.
+ *
+ * `fallback` is the bundled static roster captured at build time. It only
+ * serves while the first upstream fetch has not succeeded (offline, an expired
+ * token, a transient upstream error), and it may be months out of date: the
+ * card says so rather than presenting it as a normal catalog.
+ */
+type CodeBuddyCatalogSource = 'fallback' | 'upstream';
 //#endregion
 //#region src/upstream.d.ts
 /** CodeBuddy region selected by the credential's login domain. */
@@ -702,9 +702,23 @@ interface CodeBuddyAdapterOptions {
    * picker read without re-registering the provider.
    */
   enabledModels?: () => readonly string[] | undefined;
+  /**
+   * Read per-model local limit overrides at call time, keyed by model id.
+   * Values only ever narrow the catalog; see {@link narrowedModelLimit}.
+   */
+  modelOverrides?: () => CodeBuddyModelOverrides | undefined;
   /** Resolve the durable attachment service at request time, when present. */
   resolveAttachments?: () => AttachmentStore | undefined;
 }
+/** Per-model local overrides of the catalog-advertised limits. */
+interface CodeBuddyModelOverride {
+  /** A lower context window, in tokens; values at or above the catalog value are ignored. */
+  contextWindow?: number;
+  /** A lower per-request output cap; values at or above the catalog value are ignored. */
+  maxTokens?: number;
+}
+/** Per-model overrides keyed by model id. */
+type CodeBuddyModelOverrides = Readonly<Record<string, CodeBuddyModelOverride>>;
 /** What {@link createCodeBuddyAdapter} hands back. */
 interface CodeBuddyAdapter {
   adapter: PiAiAdapter;
@@ -833,6 +847,16 @@ interface Config {
    */
   enabledModels?: string[];
   /**
+   * Per-model local limit overrides, keyed by model id.
+   *
+   * Each value may lower the catalog-advertised `contextWindow` and/or
+   * `maxTokens` for one model. Values at or above the catalog value (and
+   * malformed values) are ignored: the upstream only accepts its own declared
+   * window. A lower contextWindow only changes DSH's local compaction/token
+   * pressure threshold — the upstream request is unchanged.
+   */
+  modelOverrides?: Record<string, CodeBuddyModelOverride>;
+  /**
    * Whether the composer credit line stays visible on a foreign provider.
    *
    * The row is meant for CodeBuddy credit, so it only carries a figure while a
@@ -891,4 +915,4 @@ declare const Config: z<Config>;
  */
 declare function apply(ctx: Context, rawConfig: Config): void;
 //#endregion
-export { CODEBUDDY_AUTH_FILENAME, CODEBUDDY_AUTH_FILE_ENV, CODEBUDDY_HOST_HEARTBEAT_FILENAME, CODEBUDDY_IDE_NAME, CODEBUDDY_IDE_TYPE, CODEBUDDY_PROVIDER, CODEBUDDY_SETTINGS_NS, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, CODEBUDDY_UNKNOWN_VERSION, type CodeBuddyAdapter, type CodeBuddyAuthStatus, CodeBuddyCatalog, type CodeBuddyChatResult, type CodeBuddyClientIdentity, type CodeBuddyCredential, CodeBuddyCredentialStore, type CodeBuddyCreditAccount, type CodeBuddyCredits, type CodeBuddyEffort, type CodeBuddyHostHeartbeat, type CodeBuddyModelBilling, type CodeBuddyModelInfo, type CodeBuddyModelReasoning, type CodeBuddyRefreshOutcome, type CodeBuddyShim, CodeBuddyUpstreamClient, type CodeBuddyUpstreamModel, type CodeBuddyUsageDaily, type CodeBuddyUsageRow, type CodeBuddyUsageStats, Config, DEFAULT_DOCK_SEGMENTS, DOCK_SEGMENTS, DockSegment, FALLBACK_CODEBUDDY_MODELS, type UpstreamErrorKind, apply, classifyUpstreamError, clearHostHeartbeat, clientIdentityHeaders, codebuddyHostHeartbeatPath, codebuddyOwnAuthPath, createCodeBuddyAdapter, createCodeBuddyShim, defaultAuthDir, defaultAuthDirCandidates, filterEnabledModels, inject, isHeartbeatProcessAlive, name, normalizeCredits, parseCodeBuddyAuth, prepareChatBody, processStartTimeMs, readHostHeartbeat, regionOf, resolveClientIdentity, resolveCodeBuddyCliVersion, userAgentFor };
+export { CODEBUDDY_AUTH_FILENAME, CODEBUDDY_AUTH_FILE_ENV, CODEBUDDY_HOST_HEARTBEAT_FILENAME, CODEBUDDY_IDE_NAME, CODEBUDDY_IDE_TYPE, CODEBUDDY_PROVIDER, CODEBUDDY_SETTINGS_NS, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, CODEBUDDY_UNKNOWN_VERSION, type CodeBuddyAdapter, type CodeBuddyAuthStatus, CodeBuddyCatalog, type CodeBuddyChatResult, type CodeBuddyClientIdentity, type CodeBuddyCredential, CodeBuddyCredentialStore, type CodeBuddyCreditAccount, type CodeBuddyCredits, type CodeBuddyEffort, type CodeBuddyHostHeartbeat, type CodeBuddyModelBilling, type CodeBuddyModelInfo, type CodeBuddyModelOverride, type CodeBuddyModelReasoning, type CodeBuddyRefreshOutcome, type CodeBuddyShim, CodeBuddyUpstreamClient, type CodeBuddyUpstreamModel, type CodeBuddyUsageDaily, type CodeBuddyUsageRow, type CodeBuddyUsageStats, Config, DEFAULT_DOCK_SEGMENTS, DOCK_SEGMENTS, DockSegment, FALLBACK_CODEBUDDY_MODELS, type UpstreamErrorKind, apply, classifyUpstreamError, clearHostHeartbeat, clientIdentityHeaders, codebuddyHostHeartbeatPath, codebuddyOwnAuthPath, createCodeBuddyAdapter, createCodeBuddyShim, defaultAuthDir, defaultAuthDirCandidates, filterEnabledModels, inject, isHeartbeatProcessAlive, name, normalizeCredits, parseCodeBuddyAuth, prepareChatBody, processStartTimeMs, readHostHeartbeat, regionOf, resolveClientIdentity, resolveCodeBuddyCliVersion, userAgentFor };
