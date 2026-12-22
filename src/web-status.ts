@@ -24,6 +24,7 @@ import { generateAccountId } from './oauth.ts'
 import { CODEBUDDY_PROVIDER_ID } from './status-paths.ts'
 import type { TraeAccountIntegration } from './trae-integration.ts'
 import {
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
   CODEBUDDY_CATALOG_REFRESH_PATH,
   CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
@@ -41,6 +42,8 @@ import {
 import type {
   CodeBuddyCatalogRefreshResult,
   CodeBuddyCatalogSource,
+  CodeBuddyAutoCheckIn,
+  CodeBuddyAutoCheckInPatch,
   CodeBuddyCheckInOutcome,
   CodeBuddyCheckInRequest,
   CodeBuddyWebAccount,
@@ -159,6 +162,10 @@ export interface CodeBuddyStatusRouteOptions {
   trae?: TraeAccountIntegration
   /** Notify account-aware providers after an account changes state. */
   accountChanged?: () => Promise<void>
+  /** Read the persisted daily auto-check-in preference. */
+  autoCheckIn?: () => CodeBuddyAutoCheckIn | undefined
+  /** Persist an auto-check-in patch; false when no settings provider is attached. */
+  setAutoCheckIn?: (value: CodeBuddyAutoCheckInPatch) => Promise<boolean>
   /** Whether the active catalog has actually loaded (false for a cold scoped account). */
   modelsLoaded?: () => boolean
 }
@@ -449,18 +456,23 @@ export async function withAccounts(
     if (document.status === 'error') return document
     const preference = deps.showDockOnOtherProviders?.()
     const segments = deps.dockSegments?.()
+    const autoCheckIn = deps.autoCheckIn?.()
     const writable = deps.settingsWritable?.() ?? false
-    // Both fields are optional on the wire; a host that predates them simply
-    // omits them and the client falls back to the same defaults the schema uses.
-    if (preference === undefined && segments === undefined) return document
-    return {
-      ...document,
-      ...preference === undefined ? {} : { showDockOnOtherProviders: preference },
-      showDockOnOtherProvidersWritable:
-        deps.setShowDockOnOtherProviders !== undefined && writable,
-      ...segments === undefined ? {} : { dockSegments: [...segments] },
-      dockSegmentsWritable: deps.setDockSegments !== undefined && writable,
+    const additions: Record<string, unknown> = {}
+    if (preference !== undefined) {
+      additions.showDockOnOtherProviders = preference
+      additions.showDockOnOtherProvidersWritable = deps.setShowDockOnOtherProviders !== undefined && writable
     }
+    if (segments !== undefined) {
+      additions.dockSegments = [...segments]
+      additions.dockSegmentsWritable = deps.setDockSegments !== undefined && writable
+    }
+    if (autoCheckIn !== undefined) {
+      additions.autoCheckIn = autoCheckIn
+      additions.autoCheckInWritable = deps.setAutoCheckIn !== undefined && writable
+    }
+    if (Object.keys(additions).length === 0) return document
+    return { ...document, ...additions } as CodeBuddyWebStatus
   }
   status = withDockPreference(status)
   if (deps.accountStore === undefined) return status
@@ -1038,6 +1050,12 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       path: CODEBUDDY_CHECKIN_PATH,
       handler: ownerOnly(codeBuddyCheckInHandler(deps)),
     })
+    const disposeAutoCheckIn = ctx.webServer.register({
+      kind: 'exact',
+      auth: 'required',
+      path: CODEBUDDY_AUTO_CHECK_IN_PATH,
+      handler: ownerOnly(codeBuddyAutoCheckInHandler(deps)),
+    })
     const disposeLoginStart = ctx.webServer.register({
       kind: 'exact',
       auth: 'required',
@@ -1081,6 +1099,7 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       disposeDockPreference()
       disposeEntrySwitches()
       disposeCheckIn()
+      disposeAutoCheckIn()
       disposeLoginStart()
       disposeLoginPoll()
       disposeSwitch()
@@ -1169,6 +1188,84 @@ function codeBuddyEntrySwitchesHandler(
       return
     }
     json(res, 200, { ...DEFAULT_ENTRY_SWITCHES, ...read(), settingsWritable: true })
+  }
+}
+
+/**
+ * Local `HH:mm` wall-clock time, 00:00 through 23:59. The scheduler compares
+ * against the host's own clock, so no timezone is stored or accepted.
+ */
+const AUTO_CHECK_IN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** The 400 answer for a malformed auto-check-in body. */
+const EXPECTED_AUTO_CHECK_IN =
+  'expected {"enabled"?: boolean, "time"?: "HH:mm"}'
+
+/**
+ * The daily auto-check-in preference route.
+ *
+ * Reads and writes the preference the host scheduler uses; the card's settings
+ * tab sends one optional field at a time so a time edit never toggles the
+ * switch, and a toggle never resets the time. The stored value lives in the
+ * plugin's settings section, so it survives a restart and stays editable
+ * outside the card.
+ */
+function codeBuddyAutoCheckInHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const read = deps.autoCheckIn
+    const write = deps.setAutoCheckIn
+    if (read === undefined || write === undefined) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const record = body as Record<string, unknown>
+    const patch: CodeBuddyAutoCheckInPatch = {}
+    let touched = 0
+    if (record['enabled'] !== undefined) {
+      if (typeof record['enabled'] !== 'boolean') {
+        json(res, 400, { error: 'enabled must be a boolean' })
+        return
+      }
+      patch.enabled = record['enabled']
+      touched += 1
+    }
+    if (record['time'] !== undefined) {
+      const time = record['time']
+      if (typeof time !== 'string' || !AUTO_CHECK_IN_TIME.test(time)) {
+        json(res, 400, { error: 'time must be "HH:mm" between 00:00 and 23:59' })
+        return
+      }
+      patch.time = time
+      touched += 1
+    }
+    if (touched === 0) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const ok = await write(patch)
+    if (!ok) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    json(res, 200, { ...read(), settingsWritable: true })
   }
 }
 

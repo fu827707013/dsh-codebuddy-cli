@@ -936,6 +936,16 @@ interface Config {
   showSidebarPanel?: boolean;
   /** Whether the Plugins page shows the bundle/row configuration for this plugin. */
   showPluginsConfig?: boolean;
+  /**
+   * Check in every stored CodeBuddy account once per day while DSH is running.
+   *
+   * Off by default: checking in writes to the production accounts, so it must be
+   * an explicit opt-in. A failed run is attempted once per local day rather than
+   * retried every minute all day.
+   */
+  autoCheckIn?: boolean;
+  /** Local wall-clock `HH:mm` for that daily check-in. */
+  autoCheckInTime?: string;
 }
 /**
  * The plugin's configuration schema.

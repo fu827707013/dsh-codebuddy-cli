@@ -460,6 +460,8 @@ export function AccountCards({ accounts, onChanged, t }: {
   const [importRefresh, setImportRefresh] = useState('')
   const [importAccess, setImportAccess] = useState('')
   const [importDomain, setImportDomain] = useState<'cn' | 'global'>('cn')
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [batchNote, setBatchNote] = useState<string | undefined>(undefined)
   const mounted = useRef(true)
 
   useEffect(() => {
@@ -584,12 +586,65 @@ export function AccountCards({ accounts, onChanged, t }: {
     }
   }
 
+  const pendingCheckIn = accounts.filter(account => account.checkedInToday !== true)
+  const runCheckInAll = async (): Promise<void> => {
+    if (batchRunning || pendingCheckIn.length === 0) return
+    setBatchRunning(true)
+    setBatchNote(undefined)
+    let ok = 0
+    let already = 0
+    let failed = 0
+    for (const account of pendingCheckIn) {
+      try {
+        const response = await fetch(CODEBUDDY_CHECKIN_PATH, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ id: account.id }),
+        })
+        if (!response.ok) {
+          failed += 1
+          continue
+        }
+        const body: unknown = await response.json().catch(() => undefined)
+        const status = (body as CodeBuddyCheckInOutcome | undefined)?.status
+        if (status === 'ok') ok += 1
+        else if (status === 'already') already += 1
+        else failed += 1
+      } catch {
+        failed += 1
+      }
+    }
+    if (mounted.current) {
+      setBatchRunning(false)
+      setBatchNote(t('checkInAllSummary', {
+        ok: String(ok),
+        already: String(already),
+        failed: String(failed),
+      }))
+    }
+    onChanged()
+  }
+
   return (
     <div className={css.group}>
       {accounts.length > 0 ? (
-        <div className={css.accountToolbar}>
+        <>
+          <div className={css.accountToolbar}>
           <p className={css.rowHint} style={{ margin: 0 }}>{t('accountPanelHint')}</p>
           <div className={css.toolbarActions}>
+            {accounts.length > 0 ? (
+              <button
+                type="button"
+                className={cx(css.button, css.buttonCompact)}
+                disabled={batchRunning || pendingCheckIn.length === 0}
+                onClick={() => { void runCheckInAll() }}
+              >
+                {batchRunning
+                  ? t('checkingIn')
+                  : pendingCheckIn.length === 0 ? t('checkInAllDone') : t('checkInAll')}
+              </button>
+            ) : null}
             <select
               aria-label={t('accountLoginProvider')}
               value={loginProvider}
@@ -623,7 +678,9 @@ export function AccountCards({ accounts, onChanged, t }: {
                   : loginProvider === 'trae' ? t('accountCardAddTrae') : t('accountCardAdd')}
             </button>
           </div>
-        </div>
+          </div>
+          {batchNote === undefined ? null : <p className={css.rowHint} style={{ margin: 0 }} role="status">{batchNote}</p>}
+        </>
       ) : null}
       {importOpen ? (
         <div className={css.card}>
