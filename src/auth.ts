@@ -48,6 +48,8 @@ export interface CodeBuddyAuthStatus {
 
 /** Constructor options; only {@link refresh} is required. */
 export interface CodeBuddyStoreOptions {
+  /** Bind a runtime route to one saved account without changing activeId. */
+  accountId?: string
   /** Explicit CLI auth-file path, overriding env and platform defaults. */
   cliPath?: string
   /** Explicit plugin-owned copy path, defaulting under `$DSH_HOME`. */
@@ -337,6 +339,7 @@ export class CodeBuddyCredentialStore {
   private cliPathOverride: string | undefined
   private inflight: Promise<CodeBuddyCredential> | undefined
   private readonly accountStore: AccountStore | undefined
+  private readonly accountId: string | undefined
 
   constructor(options: CodeBuddyStoreOptions) {
     this.refresh = options.refresh
@@ -344,6 +347,7 @@ export class CodeBuddyCredentialStore {
     this.ownPath = options.ownPath ?? codebuddyOwnAuthPath()
     this.cliPathOverride = options.cliPath
     this.accountStore = options.accountStore
+    this.accountId = options.accountId
   }
 
   /**
@@ -391,6 +395,9 @@ export class CodeBuddyCredentialStore {
     // the plugin should serve. Falls through to the CLI/own path when no
     // account is active (preserving the original single-account behavior).
     if (this.accountStore !== undefined) {
+      if (this.accountId !== undefined) return this.accountStore.credentialFor(this.accountId)
+      const document = await this.accountStore.read()
+      if (document.activeId && document.accounts[document.activeId]?.provider === 'trae') return undefined
       const active = await this.accountStore.activeCredential()
       if (active !== undefined) return active
     }
@@ -475,9 +482,9 @@ export class CodeBuddyCredentialStore {
       // never writes A's new token into the currently-active B's slot.
       if (this.accountStore !== undefined) {
         const doc = await this.accountStore.read()
-        const targetId = credential.uid !== ''
+        const targetId = this.accountId ?? (credential.uid !== ''
           ? Object.keys(doc.accounts).find(id => doc.accounts[id]?.uid === credential.uid)
-          : (doc.activeId !== undefined && doc.accounts[doc.activeId] !== undefined ? doc.activeId : undefined)
+          : (doc.activeId !== undefined && doc.accounts[doc.activeId] !== undefined ? doc.activeId : undefined))
         if (targetId !== undefined) {
           await this.accountStore.updateTokens(targetId, {
             accessToken: refreshed.accessToken,
@@ -488,7 +495,7 @@ export class CodeBuddyCredentialStore {
           })
         }
       }
-      await this.saveOwn(refreshed)
+      if (this.accountId === undefined) await this.saveOwn(refreshed)
       return refreshed
     } catch (error: unknown) {
       if (credential.expiresAtMs > Date.now() + 30_000) return credential

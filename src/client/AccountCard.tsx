@@ -247,8 +247,9 @@ function AccountCard({ account, onChanged, t }: {
         <div style={{ minWidth: 0, flex: 1 }}>
           <h3 className={css.accountCardName} title={name}>{name}</h3>
           <div className={css.accountCardChips}>
+            <Chip tone="neutral">{account.provider === 'trae' ? 'TRAE' : 'CodeBuddy'}</Chip>
             {account.checkedInToday === true ? (
-              <Chip tone="success">{t('accountCardCheckedIn')}</Chip>
+              <Chip tone="success">{account.checkInMessage ?? t('accountCardCheckedIn')}</Chip>
             ) : account.checkedInToday === false ? (
               <Chip tone="neutral">{t('accountCardNotCheckedIn')}</Chip>
             ) : null}
@@ -451,6 +452,7 @@ export function AccountCards({ accounts, onChanged, t }: {
   t: AccountCardInjected['t']
 }): React.ReactNode {
   const [loginState, setLoginState] = useState<{ phase: 'idle' } | { phase: 'starting' } | { phase: 'polling'; authUrl: string; state: string } | { phase: 'done'; error?: string }>({ phase: 'idle' })
+  const [loginProvider, setLoginProvider] = useState<'codebuddy-cli' | 'trae'>('codebuddy-cli')
   const [importOpen, setImportOpen] = useState(false)
   const [importState, setImportState] = useState<
     { phase: 'idle' } | { phase: 'busy' } | { phase: 'done'; error?: string }
@@ -511,9 +513,14 @@ export function AccountCards({ accounts, onChanged, t }: {
         method: 'POST',
         headers: { 'content-type': 'application/json', accept: 'application/json' },
         credentials: 'same-origin',
-        body: '{}',
+        body: JSON.stringify({ provider: loginProvider }),
       })
       const body = await response.json().catch(() => undefined) as CodeBuddyLoginStartResult | undefined
+      if (response.ok && body?.ok === true && body.account !== undefined) {
+        setLoginState({ phase: 'idle' })
+        onChanged()
+        return
+      }
       if (body === undefined || !body.ok || body.authUrl === undefined || body.state === undefined) {
         const error = body?.error ?? `HTTP ${response.status}`
         setLoginState({ phase: 'done', error: t('accountLoginFailed', { message: error }) })
@@ -583,6 +590,16 @@ export function AccountCards({ accounts, onChanged, t }: {
         <div className={css.accountToolbar}>
           <p className={css.rowHint} style={{ margin: 0 }}>{t('accountPanelHint')}</p>
           <div className={css.toolbarActions}>
+            <select
+              aria-label={t('accountLoginProvider')}
+              value={loginProvider}
+              disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
+              onChange={event => { setLoginProvider(event.target.value === 'trae' ? 'trae' : 'codebuddy-cli') }}
+              className={css.select}
+            >
+              <option value="codebuddy-cli">CodeBuddy</option>
+              <option value="trae">{t('accountProviderTrae')}</option>
+            </select>
             <button
               type="button"
               className={cx(css.button, css.buttonCompact)}
@@ -603,7 +620,7 @@ export function AccountCards({ accounts, onChanged, t }: {
                 ? t('accountLoginStarting')
                 : loginState.phase === 'polling'
                   ? t('accountLoginPolling')
-                  : t('accountCardAdd')}
+                  : loginProvider === 'trae' ? t('accountCardAddTrae') : t('accountCardAdd')}
             </button>
           </div>
         </div>
@@ -697,6 +714,16 @@ export function AccountCards({ accounts, onChanged, t }: {
           <p className={css.emptyTitle}>{t('accountPanelHeading')}</p>
           <p className={css.emptyDesc}>{t('accountCardNoAccounts')}</p>
           <div className={css.emptyActions}>
+            <select
+              aria-label={t('accountLoginProvider')}
+              value={loginProvider}
+              disabled={loginState.phase === 'starting' || loginState.phase === 'polling'}
+              onChange={event => { setLoginProvider(event.target.value === 'trae' ? 'trae' : 'codebuddy-cli') }}
+              className={css.select}
+            >
+              <option value="codebuddy-cli">CodeBuddy</option>
+              <option value="trae">{t('accountProviderTrae')}</option>
+            </select>
             <button
               type="button"
               className={cx(css.button, css.buttonSecondary, css.buttonCompact)}
@@ -717,7 +744,7 @@ export function AccountCards({ accounts, onChanged, t }: {
                 ? t('accountLoginStarting')
                 : loginState.phase === 'polling'
                   ? t('accountLoginPolling')
-                  : t('accountCardAdd')}
+                  : loginProvider === 'trae' ? t('accountCardAddTrae') : t('accountCardAdd')}
             </button>
           </div>
         </div>

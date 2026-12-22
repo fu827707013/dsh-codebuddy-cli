@@ -1,7 +1,7 @@
 {
   "name": "dsh-codebuddy-cli",
   "displayName": "DSH CodeBuddy CLI Connect",
-  "description": "复用 CodeBuddy CLI 的登录态，把 CodeBuddy 包含的模型自动接入 DeepSeek Harness — reuse the CodeBuddy CLI sign-in to bring its models into DeepSeek Harness with zero configuration.",
+  "description": "复用 CodeBuddy CLI / TRAE 的登录态，把可用模型自动接入 DeepSeek Harness — reuse CodeBuddy CLI or TRAE sign-in to bring their models into DeepSeek Harness with zero configuration.",
   "version": "0.5.1",
   "author": "fu827707013",
   "keywords": [
@@ -10,6 +10,7 @@
     "deepseek",
     "codebuddy",
     "codebuddy-cli",
+    "trae",
     "model-provider"
   ],
   "type": "module",

@@ -1,0 +1,37 @@
+{
+  "repository": "https://github.com/fu827707013/dsh-connect-trae",
+  "revision": "be34d371d9ceac875e21cb0828e96b0ac62af1ed",
+  "version": "4.19.21",
+  "license": "MIT",
+  "localFiles": [
+    "trae-sse.ts"
+  ],
+  "files": [
+    "adapter.ts",
+    "auth.ts",
+    "catalog.ts",
+    "context-budget.ts",
+    "decrypt.ts",
+    "default-effort.ts",
+    "failure.ts",
+    "fetch-error.ts",
+    "identity.ts",
+    "model-badge.ts",
+    "model-metadata.ts",
+    "model-order.ts",
+    "paths.ts",
+    "pi-ai-runtime.ts",
+    "promo.ts",
+    "protocol.ts",
+    "raw-chat.ts",
+    "reasoning.ts",
+    "refresh.ts",
+    "region.ts",
+    "shim.ts",
+    "solo-remote.ts",
+    "solo.ts",
+    "trae-process.ts",
+    "upstream.ts",
+    "usage.ts"
+  ]
+}

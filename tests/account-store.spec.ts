@@ -32,6 +32,22 @@ function account(overrides: Partial<Omit<StoredAccount, 'addedAtMs'>> = {}): Omi
 }
 
 describe('AccountStore', () => {
+  it('persists mixed providers without sending a TRAE credential to CodeBuddy', async () => {
+    const { store } = await makeStore()
+    await store.add(account())
+    await store.add({ ...account({ id: 'trae-one', uid: 'trae-user' }), provider: 'trae',
+      trae: { accessToken: 'trae-token', userId: 'trae-user', host: 'https://api.trae.cn',
+        expiresAtMs: Date.now() + 3600_000, edition: 'cn', source: 'dsh' } })
+    await store.setModels('trae-one', [])
+    await store.setActive('trae-one')
+    expect(await store.activeCredential()).toBeUndefined()
+    expect(await store.credentialFor('trae-one')).toBeUndefined()
+    expect((await store.summaries()).find(a => a.active)?.provider).toBe('trae')
+    expect((await store.read()).accounts['trae-one']?.enabledModels).toEqual([])
+    await store.setActive('acc-1')
+    expect((await store.activeCredential())?.uid).toBe('uid-1')
+    expect((await store.read()).accounts['trae-one']?.trae?.accessToken).toBe('trae-token')
+  })
   it('reads an empty document when the file is absent', async () => {
     const { store } = await makeStore()
     const doc = await store.read()
