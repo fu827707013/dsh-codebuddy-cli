@@ -11,7 +11,8 @@ export default defineConfig({
     __DSH_CODEBUDDY_CLI_VERSION__: JSON.stringify(PACKAGE_VERSION),
   },
   test: {
-    include: ['tests/**/*.spec.ts'],
+    include: ['tests/**/*.spec.ts', 'tests/**/*.test.ts'],
+    setupFiles: ['tests/isolate-trae.ts'],
     environment: 'node',
   },
 })

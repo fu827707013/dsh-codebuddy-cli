@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { CodeBuddyCredential } from './auth.ts'
+import type { TraeCredential } from '../vendor/trae/src/auth.ts'
 
 /** Basename of the multi-account JSON file inside the Harness home. */
 export const CODEBUDDY_ACCOUNTS_FILENAME = '.codebuddy-cli-accounts.json'
@@ -36,6 +37,9 @@ export interface AccountsDocument {
 
 /** One stored account as it appears on disk. */
 export interface StoredAccount {
+  provider?: 'codebuddy-cli' | 'trae'
+  trae?: TraeCredential
+  enabledModels?: string[] | null
   /** Stable client-side id for this account (uuid or similar). */
   id: string
   /** Upstream user id. */
@@ -64,6 +68,7 @@ export interface StoredAccount {
 
 /** Read-only summary of one account for status display. */
 export interface AccountSummary {
+  provider?: 'codebuddy-cli' | 'trae'
   id: string
   uid: string
   nickname?: string
@@ -103,9 +108,20 @@ function parseDocument(text: string): AccountsDocument | undefined {
   for (const [id, value] of Object.entries(raw)) {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) continue
     const entry = value as Record<string, unknown>
+    if (entry['provider'] === 'trae' && (typeof entry['trae'] !== 'object' || entry['trae'] === null
+      || typeof (entry['trae'] as TraeCredential).userId !== 'string'
+      || typeof (entry['trae'] as TraeCredential).accessToken !== 'string'
+      || typeof (entry['trae'] as TraeCredential).host !== 'string')) continue
     const accessToken = typeof entry['accessToken'] === 'string' ? entry['accessToken'] : ''
     if (accessToken === '') continue
     accounts[id] = {
+      ...(entry['provider'] === 'trae' && typeof entry['trae'] === 'object' && entry['trae'] !== null
+        && typeof (entry['trae'] as TraeCredential).userId === 'string'
+        && typeof (entry['trae'] as TraeCredential).host === 'string'
+        ? { provider: 'trae' as const, trae: entry['trae'] as TraeCredential } : {}),
+      ...(entry['enabledModels'] === null ? { enabledModels: null } :
+        Array.isArray(entry['enabledModels']) && entry['enabledModels'].every(v => typeof v === 'string')
+          ? { enabledModels: entry['enabledModels'] as string[] } : {}),
       id,
       uid: typeof entry['uid'] === 'string' ? entry['uid'] : '',
       ...entry['nickname'] !== undefined && typeof entry['nickname'] === 'string' ? { nickname: entry['nickname'] } : {},
@@ -224,7 +240,7 @@ export class AccountStore {
     const doc = await this.read()
     if (doc.activeId === undefined) return undefined
     const account = doc.accounts[doc.activeId]
-    if (account === undefined) return undefined
+    if (account === undefined || account.provider === 'trae') return undefined
     return this.toCredential(account, 'dsh')
   }
 
@@ -232,8 +248,27 @@ export class AccountStore {
   async credentialFor(id: string): Promise<CodeBuddyCredential | undefined> {
     const doc = await this.read()
     const account = doc.accounts[id]
-    if (account === undefined) return undefined
+    if (account === undefined || account.provider === 'trae') return undefined
     return this.toCredential(account, 'dsh')
+  }
+
+  /** Persist a TRAE refresh without touching another account's tokens. */
+  async updateTrae(id: string, credential: TraeCredential): Promise<void> {
+    await this.mutate(doc => {
+      const account = doc.accounts[id]
+      if (!account || account.provider !== 'trae') throw new Error('TRAE account not found')
+      return { doc: { ...doc, accounts: { ...doc.accounts, [id]: { ...account,
+        trae: credential, accessToken: credential.accessToken,
+        refreshToken: credential.refreshToken ?? '', expiresAtMs: credential.expiresAtMs } } }, result: undefined }
+    })
+  }
+
+  async setModels(id: string, ids: string[] | null): Promise<void> {
+    await this.mutate(doc => {
+      const account = doc.accounts[id]
+      if (!account) throw new Error('Account not found')
+      return { doc: { ...doc, accounts: { ...doc.accounts, [id]: { ...account, enabledModels: ids } } }, result: undefined }
+    })
   }
 
   /** Update a stored account's tokens (after a refresh). */
@@ -285,6 +320,7 @@ export class AccountStore {
       const uid = account.uid !== '' ? account.uid : (fallback?.uid ?? '')
       const nickname = account.nickname ?? fallback?.nickname
       return {
+        ...(account.provider ? { provider: account.provider } : {}),
         id: account.id,
         uid,
         ...nickname !== undefined ? { nickname } : {},

@@ -4,14 +4,18 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
   CODEBUDDY_CATALOG_REFRESH_PATH,
+  CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_DOCK_SEGMENTS,
   CODEBUDDY_MODELS_PATH,
   CODEBUDDY_STATUS_PATH,
 } from '../status-paths.ts'
 import type {
+  CodeBuddyAutoCheckIn,
   CodeBuddyCatalogSource,
+  CodeBuddyCheckInOutcome,
   CodeBuddyDockSegment,
   CodeBuddyWebModelBadge,
   CodeBuddyWebModelSelection,
@@ -28,6 +32,102 @@ import { ChevronDown, Switch } from './ui.tsx'
 /** Localized copy injected by the browser-plugin registration. */
 export interface CodeBuddyPluginCardInjected {
   t: (key: CodeBuddySettingsKey, params?: Record<string, unknown>) => string
+}
+
+/**
+ * The daily check-in preference. Both writes carry only the field being
+ * changed, so toggling the switch never resets a chosen time and editing the
+ * time never enables the schedule.
+ */
+function AutoCheckInSetting({ value, writable, onSaved, t }: {
+  /** Host value; undefined means the document predates the setting. */
+  value: CodeBuddyAutoCheckIn | undefined
+  writable: boolean
+  onSaved: () => void
+  t: CodeBuddyPluginCardInjected['t']
+}): React.ReactNode {
+  const enabled = value?.enabled === true
+  const storedTime = value?.time ?? '09:00'
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | undefined>(undefined)
+  const [saved, setSaved] = useState(false)
+  const [draft, setDraft] = useState<string | undefined>(undefined)
+  const timeId = useId()
+  const time = draft ?? storedTime
+
+  const save = async (patch: { enabled?: boolean; time?: string }): Promise<void> => {
+    setBusy(true)
+    setError(undefined)
+    setSaved(false)
+    try {
+      const response = await fetch(CODEBUDDY_AUTO_CHECK_IN_PATH, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(patch),
+      })
+      if (!response.ok) {
+        const detail: unknown = await response.json().catch(() => undefined)
+        const message = typeof (detail as { error?: unknown } | undefined)?.error === 'string'
+          ? (detail as { error: string }).error
+          : `HTTP ${String(response.status)}`
+        throw new Error(message)
+      }
+      setDraft(undefined)
+      setSaved(true)
+      onSaved()
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : t('requestFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const disabled = !writable || busy
+  return (
+    <div className={css.group}>
+      <h3 className={css.groupTitle}>{t('autoCheckInHeading')}</h3>
+      <div className={css.card}>
+        <div className={css.row}>
+          <span className={css.rowText}>
+            <span className={css.rowTitle}>{t('autoCheckInLabel')}</span>
+            <span className={css.rowHint}>{t('autoCheckInHint')}</span>
+          </span>
+          <Switch
+            checked={enabled}
+            disabled={disabled}
+            label={t('autoCheckInLabel')}
+            onChange={(next) => { void save({ enabled: next }) }}
+          />
+        </div>
+        <div className={css.row}>
+          <label className={css.fieldLabel} htmlFor={timeId}>{t('autoCheckInTimeLabel')}</label>
+          <input
+            id={timeId}
+            type="time"
+            className={css.select}
+            value={time}
+            disabled={disabled || !enabled}
+            onChange={(event) => {
+              const next = event.currentTarget.value
+              setSaved(false)
+              setError(undefined)
+              setDraft(next === storedTime ? undefined : next)
+              if (next === '' || !/^([01]\d|2[0-3]):[0-5]\d$/u.test(next) || next === storedTime) return
+              void save({ time: next })
+            }}
+            onBlur={() => {
+              if (draft === undefined) return
+              if (!/^([01]\d|2[0-3]):[0-5]\d$/u.test(draft)) setDraft(undefined)
+            }}
+          />
+        </div>
+      </div>
+      {saved ? <p className={css.rowHint} role="status">{t('autoCheckInSaved')}</p> : null}
+      {writable ? null : <p className={css.rowHint}>{t('autoCheckInReadOnly')}</p>}
+      {error === undefined ? null : <p className={css.bodyError}>{t('autoCheckInFailed', { message: error })}</p>}
+    </div>
+  )
 }
 
 /**
@@ -612,6 +712,12 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   const title = t('title')
   const accounts = 'accounts' in status && status.accounts !== undefined ? status.accounts : []
   const signedIn = status.status === 'signed-in'
+  // CodeBuddy statistics aggregate every CodeBuddy account. TRAE only exposes
+  // its active account's partial summary, so show just that account for TRAE.
+  const activeAccount = accounts.find(account => account.active)
+  const statsAccounts = activeAccount?.provider === 'trae'
+    ? [activeAccount]
+    : accounts.filter(account => account.provider !== 'trae')
   // Remaining-credit tab: pick one account to inspect (defaults to the first).
   const remainingOptions = accounts.map(account => ({ accountId: account.id, accountName: account.nickname ?? account.uid ?? account.id }))
   const effectiveRemainingAccount = remainingAccount !== null && accounts.some(a => a.id === remainingAccount)
@@ -714,7 +820,13 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
       </div>
 
       {tab === 'accounts' ? (
-        <div role="tabpanel" id={`${tabBaseId}-panel-accounts`} aria-labelledby={`${tabBaseId}-tab-accounts`}>
+        <div role="tabpanel" id={`${tabBaseId}-panel-accounts`} aria-labelledby={`${tabBaseId}-tab-accounts`} className={css.panelStack}>
+          <AutoCheckInSetting
+            value={status.status === 'error' ? undefined : status.autoCheckIn}
+            writable={status.status !== 'error' && status.autoCheckInWritable === true}
+            onSaved={() => { void refresh() }}
+            t={t}
+          />
           <AccountCards
             accounts={accounts}
             onChanged={handleChanged}
@@ -742,6 +854,9 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
           {signedIn && status.selection !== undefined ? (
             <ModelSelection selection={status.selection} catalogSource={status.catalogSource} onSaved={() => { void refresh() }} t={t} />
           ) : null}
+          {signedIn && status.selection === undefined && status.modelsUnavailable === true ? (
+            <p className={css.rowHint}>{t('optionalModelsUnavailable')}</p>
+          ) : null}
           {signedIn && status.models !== undefined && status.models.length > 0 ? (
             <div className={css.group}>
               <h3 className={css.groupTitle}>{t('modelsHeading')}</h3>
@@ -756,7 +871,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
       {tab === 'stats' ? (
         <div role="tabpanel" id={`${tabBaseId}-panel-stats`} aria-labelledby={`${tabBaseId}-tab-stats`}>
           <CreditStatsPanel
-            accounts={accounts}
+            accounts={statsAccounts}
             onChanged={handleChanged}
             t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
           />

@@ -9,6 +9,7 @@
 - **开箱即用**：只要在本机用 CodeBuddy CLI 登录过一次，安装并启用插件后即可在 DSH 中直接使用，无需额外配置。
 - **登录跟随**：插件读取 CodeBuddy CLI 自己的认证文件（`CodeBuddyExtension/Data/Public/auth/Tencent-Cloud.coding-copilot.info`），在 CLI 里重新登录后自动跟随；同一目录里其他产品的 `.info` 文件（如桌面 IDE）会按 `lastLogin` 标记与文件新旧排序兜底。
 - **多账号管理**：设置 → 插件 → DSH CodeBuddy CLI Connect 卡片的「账号管理」分区支持通过 **OAuth 扫码/链接登录**添加多个 CodeBuddy 账号。每个通过 OAuth 添加的账号凭证保存在 `$DSH_HOME/.codebuddy-cli-accounts.json`（可从卡片自由切换、删除）；无主动添加的账号时保持原行为（跟随 CLI 登录态）。
+- **TRAE 账号**：账号管理分区的「登录方式」可选 TRAE，导入本机 TRAE 国内版的登录态（需先在本机 TRAE 国内版登录）。TRAE 账号与 CodeBuddy 账号共用同一账号列表，可切换、删除、勾选模型和签到。模型选择器按账号分组并标注所属账号，模型 id 使用 `account:<账号>:<模型>` 路由，因此不切换当前管理账号也能调用其他账号的模型。TRAE 接口只提供积分包余额与每日操作次数，不提供按日/按模型的请求明细，统计页会用 `—` 标明不可用部分。
 - **粘贴 Token 添加账号**：同一分区还提供「粘贴 Token 添加」入口，直接贴 `refresh_token` 即可加入一个身份，无需扫码。**`refresh_token` 是必填项**——它是长期凭证且能换出新的访问令牌，而 `access_token` 只有固定寿命、无法反向续期，因此填它是可选的（填了能省一次刷新）。卡片会自动从 Token 里解析出 `uid` 与昵称，并在「登录区域」选择国内 / 国际站点。提交后插件**先向上游验证再落库**：验证不通过不会写入任何内容，失败原因就地显示，已粘贴的内容保留以便修改。验证成功时插件会把上游**轮换后的新令牌对**写入存储（而不是存回粘贴的旧值），避免在服务端留下一个本插件无法跟踪的长期有效凭证。验证通过后插件会**顺带读取一次积分**并随结果返回，同时写入按账号的积分缓存，因此新卡片**立刻显示余额与积分包**，不需要等下一轮轮询；积分读取失败不会影响导入本身（账号已确认可用，余额稍后补齐）。
 - **账号切换**：设置卡片「账号管理」分区列出全部已存账号，当前生效的标「当前」；点击「启用」即切换，切换后插件立即用新账号出模型、拉积分、签到。
 - **图片输入**：当前 `cli` 模型均声明支持图片，在对话里直接粘贴或拖入图片即可；若上游将某个模型标为纯文本，模型选择器与请求会按该模型声明处理并明确提示不支持。
@@ -17,7 +18,8 @@
 - **三个配置入口**：插件装好后可从三处进入配置，任一处都可用——①侧边栏「CodeBuddy CLI」行（点开在主区域渲染完整配置页）；②「插件」页里本插件卡片下的配置区；③设置 → CodeBuddy CLI（`settings.section`）。三处分别依赖宿主声明 `sidebar.panellist`/`main`、`plugins.bundle.config`/`plugins.row.config` 与 `settings.section`；DSH 0.3 已移除旧的 `settings.plugins.tab` / `ui-settings-plugins`，本插件不再引用它们。
 - **积分倍率与徽章**：模型名后直接显示积分倍率（如 `GLM-5.2 · x0.79`）与促销徽章（限时免费、夜间折扣），以服务端数据为准。插件在启动、切换/登录账号等时机重新拉取清单，完成后通过 `llm/models-updated` 通知 DSH 刷新模型选择器，无需重启或刷新页面。倍率只是显示，不影响实际请求。
 - **对话内积分条**：输入框正下方（统计条旁）显示一行，默认由「剩余积分 + Provider 名」组成（如 `积分 1,642 · Provider CodeBuddy`），点击弹出明细面板，可查看合计积分、各套餐剩余进度与当前模型倍率，支持手动刷新。显示哪些段落可在「可选模型」页顶部「输入框积分条」里逐项勾选：**剩余积分**、**Provider 名**（默认都开）、**模型名**、**每次调用积分倍率**（默认都关）。默认勾选 Provider 名，是因为模型选择器只显示模型、不显示它来自哪个 Provider。模型名与倍率默认关闭，是因为它们在选择器里已经显示，再重复一遍会把同一行的会话统计（轮次、token）挤成省略号。勾选只是「允许显示」：通用模型目录没有倍率字段时不会臆造倍率，选到别的 Provider 时也不会显示 CodeBuddy 的积分。加载中 / 未登录 / 积分查询失败各有独立文案，整行不会塌陷。切到其它 provider（如 llm-pi-ai）时默认显示 `Provider llm-pi-ai`，可用「切换到其它 provider 时也显示这一行」开关整体关闭（**默认开启**，即保持显示）（[#6](https://github.com/fu827707013/dsh-codebuddy-cli/issues/6)、[#14](https://github.com/fu827707013/dsh-codebuddy-cli/issues/14)）。
-- **每日签到**：设置 → 插件 → DSH CodeBuddy CLI Connect 卡片的「账号」行提供「签到」按钮，点击即调用 CodeBuddy 每日签到接口领取积分，结果显示在按钮旁：签到成功 / 今天已签到 / 失败原因。仅中国大陆 CodeBuddy 账号支持（workbuddy.ai 全球账号返回不支持）；签到复用插件本地登录态，浏览器端不接触令牌。
+- **每日签到**：设置 → 插件 → DSH CodeBuddy CLI Connect 卡片的账号卡片提供「签到」按钮，结果显示为已签到 / 今天已签到 / 失败原因。CodeBuddy 中国大陆账号与 TRAE 账号均支持（workbuddy.ai 全球账号返回不支持）；签到复用各自的本地登录态，浏览器端不接触令牌。
+- **每日自动签到**：账号管理分区可开启每日自动签到并设置本地时间（默认关闭，默认 `09:00`）。开启后仅在 DSH 运行时每天最多执行一次，覆盖所有已存的 CodeBuddy 与 TRAE 账号；当天已签到的账号会被跳过，失败不会每分钟重试。也可通过配置项 `autoCheckIn` / `autoCheckInTime` 设置，设置卡片与配置项双向生效。
 - **信息查看**：设置 → 插件 → DSH CodeBuddy CLI Connect 卡片，可查看账号信息、令牌有效期、剩余积分，以及当前有优惠的模型。卡片正文分为「账号管理」「可选模型」「积分统计」「剩余积分」四个分区，账号信息常驻顶部，其余分区按需展开。
 - **可选模型**：同一张设置卡片里可勾选要在模型选择器中出现的模型（配置项 `enabledModels`）。CodeBuddy 的模型有 18 个以上，默认全部列出会把选择器塞满；勾掉不常用的即可让选择器只留下自己要用的几个。未勾选的模型只是不再被"推荐"，已经选定它的会话、agent 预设仍可继续使用，不会中断；不勾任何模型等同于提供全部模型。若保存的 model id 在当前目录里一个都找不到（上游下架/改名、从旧配置迁移），插件不再把它当成"没做选择"而放开全部，也不会把未勾选的模型勾上：选择保持为空，卡片列出失效的 id，让你重新勾选保存（#18）。
 - **每模型上下文上限**：配置项 `modelOverrides` 可按模型 id 设置 `contextWindow` / `maxTokens`（只向下生效：大于等于上游目录值的取值、0/负数/小数会被忽略）。降低 `contextWindow` 会让 DSH 的压缩阈值更早触发（本地行为，不改发给上游的请求）；未设置时使用目录值（#19）。
@@ -103,6 +105,7 @@ dsh plugin --profile web exec dsh-codebuddy-cli logout                          
 - 粘贴 Token 添加账号**不适用于**密码登录与企业 SSO：这两种方式都必须走浏览器交互，Token 无法替代。同时，若服务端已把该会话标记为失效（返回 `12153 Offline user session not found`），则 `access_token` 与 `refresh_token` 会一起失效，只能重新登录后再粘贴。
 - 粘贴的 Token 以明文保存在本机 `$DSH_HOME/.codebuddy-cli-accounts.json`（权限 `600`），请勿把该文件提交到版本库或分享给他人；使用他人的 Token 会消耗对方账号的额度。
 - 上游在每次刷新时**轮换 `refresh_token`，且旧值在服务端仍保持有效**。因此若同一个 `refresh_token` 被多个客户端（例如另一个脚本或另一台机器）同时使用，各方各自轮换出的新值互不知情，会持续互相作废。请确保一个账号的 Token 只被一处使用。
+- TRAE 账号依赖本机 TRAE 国内版的登录态，插件不提供独立的 TRAE 扫码登录；TRAE 更新本地凭证格式后可能需要重新登录或更新插件。TRAE 的积分统计只覆盖积分包余额与操作次数，按日/按模型明细不可用。
 
 
 ## 免责声明
@@ -116,6 +119,7 @@ dsh plugin --profile web exec dsh-codebuddy-cli logout                          
 
 - [dsh-workbuddy-connect](https://github.com/corrinehu/dsh-workbuddy-connect)（MIT）— 本插件的上游协议实现、DSH 插件结构与 provider 注册均以其为参照。
 - [Sliverkiss/workbuddy2api](https://github.com/Sliverkiss/workbuddy2api)（MIT）— 上游协议的原始参照实现。
+- [dsh-connect-trae](https://github.com/fu827707013/dsh-connect-trae)（MIT）— TRAE 账号接入、协议适配与签到实现的上游参照。
 
 ## 许可证
 

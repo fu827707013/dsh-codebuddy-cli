@@ -368,6 +368,41 @@ declare class CodeBuddyUpstreamClient {
   checkIn(credential: CodeBuddyCredential): Promise<CodeBuddyCheckInOutcome>;
 }
 //#endregion
+//#region vendor/trae/src/paths.d.ts
+type TraeEdition = 'cn' | 'sg' | 'solo' | 'solo-sg';
+//#endregion
+//#region vendor/trae/src/auth.d.ts
+interface TraeCredential {
+  accessToken: string;
+  refreshToken?: string;
+  userId: string;
+  accountName?: string;
+  /**
+   * Trae tenant this account belongs to (`account.tenant_id`, e.g. `272193024`
+   * for a `tob_online` enterprise), absent for a personal account.
+   *
+   * This is what decides whether the ENTERPRISE pool can serve the account at
+   * all. The tenant gateway accepts any CN token for its DIRECTORY read — a
+   * personal account gets the full 49-model roster back — so "the roster
+   * loaded" proves nothing about billing rights. Its chat endpoint is what
+   * refuses: a personal account answers `4019` (risk control), a tenant account
+   * streams normally. Because the two are indistinguishable from the roster,
+   * the account list itself has to carry the flag.
+   */
+  tenantId?: string;
+  host: string;
+  /**
+   * Region claim from the decrypted storage document (`userRegion.region`,
+   * 'CN' | 'SG', possibly lowercase). Drives the routing bucket together with
+   * `host`; see `regionOfCredential`.
+   */
+  userRegion?: string;
+  expiresAtMs: number;
+  refreshExpiresAtMs?: number;
+  edition: TraeEdition;
+  source: 'desktop' | 'dsh' | 'cli';
+}
+//#endregion
 //#region src/account-store.d.ts
 /** Current on-disk format version; readers reject others. */
 declare const ACCOUNTS_FORMAT_VERSION = 1;
@@ -381,6 +416,9 @@ interface AccountsDocument {
 }
 /** One stored account as it appears on disk. */
 interface StoredAccount {
+  provider?: 'codebuddy-cli' | 'trae';
+  trae?: TraeCredential;
+  enabledModels?: string[] | null;
   /** Stable client-side id for this account (uuid or similar). */
   id: string;
   /** Upstream user id. */
@@ -408,6 +446,7 @@ interface StoredAccount {
 }
 /** Read-only summary of one account for status display. */
 interface AccountSummary {
+  provider?: 'codebuddy-cli' | 'trae';
   id: string;
   uid: string;
   nickname?: string;
@@ -443,6 +482,9 @@ declare class AccountStore {
   activeCredential(): Promise<CodeBuddyCredential | undefined>;
   /** Get a specific account's stored credential. */
   credentialFor(id: string): Promise<CodeBuddyCredential | undefined>;
+  /** Persist a TRAE refresh without touching another account's tokens. */
+  updateTrae(id: string, credential: TraeCredential): Promise<void>;
+  setModels(id: string, ids: string[] | null): Promise<void>;
   /** Update a stored account's tokens (after a refresh). */
   updateTokens(id: string, tokens: {
     accessToken: string;
@@ -484,6 +526,8 @@ interface CodeBuddyAuthStatus {
 }
 /** Constructor options; only {@link refresh} is required. */
 interface CodeBuddyStoreOptions {
+  /** Bind a runtime route to one saved account without changing activeId. */
+  accountId?: string;
   /** Explicit CLI auth-file path, overriding env and platform defaults. */
   cliPath?: string;
   /** Explicit plugin-owned copy path, defaulting under `$DSH_HOME`. */
@@ -534,6 +578,7 @@ declare class CodeBuddyCredentialStore {
   private cliPathOverride;
   private inflight;
   private readonly accountStore;
+  private readonly accountId;
   constructor(options: CodeBuddyStoreOptions);
   /**
    * Configuration precedence for the CLI file: the plugin's configured path,
@@ -891,6 +936,16 @@ interface Config {
   showSidebarPanel?: boolean;
   /** Whether the Plugins page shows the bundle/row configuration for this plugin. */
   showPluginsConfig?: boolean;
+  /**
+   * Check in every stored CodeBuddy account once per day while DSH is running.
+   *
+   * Off by default: checking in writes to the production accounts, so it must be
+   * an explicit opt-in. A failed run is attempted once per local day rather than
+   * retried every minute all day.
+   */
+  autoCheckIn?: boolean;
+  /** Local wall-clock `HH:mm` for that daily check-in. */
+  autoCheckInTime?: string;
 }
 /**
  * The plugin's configuration schema.

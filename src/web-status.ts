@@ -9,7 +9,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
-import type { CodeBuddyCredentialStore } from './auth.ts'
+import { CodeBuddyCredentialStore } from './auth.ts'
 import type { CodeBuddyUpstreamClient } from './upstream.ts'
 import type { AccountStore, AccountSummary } from './account-store.ts'
 import type { CodeBuddyClientIdentity } from './client-identity.ts'
@@ -21,7 +21,10 @@ import { hostIsLoopback, originIsLoopback } from './loopback.ts'
 import { DOCK_SEGMENTS } from './index.ts'
 import type { DockSegment } from './index.ts'
 import { generateAccountId } from './oauth.ts'
+import { CODEBUDDY_PROVIDER_ID } from './status-paths.ts'
+import type { TraeAccountIntegration } from './trae-integration.ts'
 import {
+  CODEBUDDY_AUTO_CHECK_IN_PATH,
   CODEBUDDY_CATALOG_REFRESH_PATH,
   CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
@@ -39,6 +42,8 @@ import {
 import type {
   CodeBuddyCatalogRefreshResult,
   CodeBuddyCatalogSource,
+  CodeBuddyAutoCheckIn,
+  CodeBuddyAutoCheckInPatch,
   CodeBuddyCheckInOutcome,
   CodeBuddyCheckInRequest,
   CodeBuddyWebAccount,
@@ -153,6 +158,16 @@ export interface CodeBuddyStatusRouteOptions {
   loginPoll?: (state: string, identity: CodeBuddyClientIdentity) => Promise<import('./oauth.ts').OAuthLoginResult | undefined>
   /** Resolve the current client identity for OAuth headers. */
   resolveIdentity?: () => Promise<CodeBuddyClientIdentity>
+  /** TRAE accounts, model routing, check-in and statistics. */
+  trae?: TraeAccountIntegration
+  /** Notify account-aware providers after an account changes state. */
+  accountChanged?: () => Promise<void>
+  /** Read the persisted daily auto-check-in preference. */
+  autoCheckIn?: () => CodeBuddyAutoCheckIn | undefined
+  /** Persist an auto-check-in patch; false when no settings provider is attached. */
+  setAutoCheckIn?: (value: CodeBuddyAutoCheckInPatch) => Promise<boolean>
+  /** Whether the active catalog has actually loaded (false for a cold scoped account). */
+  modelsLoaded?: () => boolean
 }
 
 /**
@@ -164,6 +179,11 @@ async function refreshModelsAfterAccountChange(deps: CodeBuddyStatusRouteOptions
     await deps.refreshCatalog?.()
   } catch {
     // The model refresh is best-effort; account state is already committed.
+  }
+  try {
+    await deps.accountChanged?.()
+  } catch {
+    // Provider-specific account caches refresh best-effort as well.
   }
 }
 
@@ -229,6 +249,13 @@ const CREDITS_CACHE_TTL_MS = 30_000
 export interface CreditsCacheEntry {
   at: number
   credits: CodeBuddyWebCredits
+  /** Credential identity the cached answer belongs to. */
+  key?: string
+}
+
+/** Cache key so a switched or scoped account never reuses another balance. */
+function credentialKey(credential: import('./auth.ts').CodeBuddyCredential): string {
+  return `${credential.domain}\u0000${credential.uid}\u0000${credential.accessToken}`
 }
 
 /**
@@ -315,6 +342,11 @@ export async function codeBuddyWebStatus(
   deps: CodeBuddyStatusRouteOptions,
   creditsCache?: { entry?: CreditsCacheEntry },
 ): Promise<CodeBuddyWebStatus> {
+  if (deps.trae !== undefined && deps.accountStore !== undefined) {
+    const document = await deps.accountStore.read()
+    const active = document.activeId === undefined ? undefined : document.accounts[document.activeId]
+    if (active?.provider === 'trae') return deps.trae.status()
+  }
   const authStatus = await deps.store.status()
   if (authStatus.state !== 'signed-in') return { status: 'signed-out' }
   const status: CodeBuddyWebStatus = {
@@ -323,6 +355,7 @@ export async function codeBuddyWebStatus(
     ...authStatus.domain === undefined || authStatus.domain === '' ? {} : { domain: authStatus.domain },
     ...authStatus.source === undefined ? {} : { source: authStatus.source },
     ...authStatus.expiresAtMs === undefined ? {} : { expiresAt: authStatus.expiresAtMs },
+    ...deps.modelsLoaded?.() === false ? { modelsUnavailable: true as const } : {},
   }
   // Model billing facts ride the signed-in document so the card can show which
   // models are free or on a promo, without touching the Models picker. The
@@ -375,12 +408,13 @@ export async function codeBuddyWebStatus(
   try {
     const credential = await deps.store.current()
     if (credential !== undefined) {
+      const key = credentialKey(credential)
       const cached = creditsCache?.entry
-      if (cached !== undefined && Date.now() - cached.at < CREDITS_CACHE_TTL_MS) {
+      if (cached !== undefined && cached.key === key && Date.now() - cached.at < CREDITS_CACHE_TTL_MS) {
         return { ...statusWithCatalog, credits: cached.credits }
       }
       const credits = await deps.client.fetchCredits(credential)
-      if (creditsCache !== undefined) creditsCache.entry = { at: Date.now(), credits }
+      if (creditsCache !== undefined) creditsCache.entry = { at: Date.now(), credits, key }
       return { ...statusWithCatalog, credits }
     }
   } catch (error: unknown) {
@@ -392,6 +426,7 @@ export async function codeBuddyWebStatus(
 /** Convert an AccountSummary to the web-facing shape. */
 function toWebAccount(summary: AccountSummary): CodeBuddyWebAccount {
   const account: CodeBuddyWebAccount = {
+    ...summary.provider !== undefined ? { provider: summary.provider } : {},
     id: summary.id,
     uid: summary.uid,
     domain: summary.domain,
@@ -421,18 +456,23 @@ export async function withAccounts(
     if (document.status === 'error') return document
     const preference = deps.showDockOnOtherProviders?.()
     const segments = deps.dockSegments?.()
-    // Both fields are optional on the wire; a host that predates them simply
-    // omits them and the client falls back to the same defaults the schema uses.
-    if (preference === undefined && segments === undefined) return document
+    const autoCheckIn = deps.autoCheckIn?.()
     const writable = deps.settingsWritable?.() ?? false
-    return {
-      ...document,
-      ...preference === undefined ? {} : { showDockOnOtherProviders: preference },
-      showDockOnOtherProvidersWritable:
-        deps.setShowDockOnOtherProviders !== undefined && writable,
-      ...segments === undefined ? {} : { dockSegments: [...segments] },
-      dockSegmentsWritable: deps.setDockSegments !== undefined && writable,
+    const additions: Record<string, unknown> = {}
+    if (preference !== undefined) {
+      additions.showDockOnOtherProviders = preference
+      additions.showDockOnOtherProvidersWritable = deps.setShowDockOnOtherProviders !== undefined && writable
     }
+    if (segments !== undefined) {
+      additions.dockSegments = [...segments]
+      additions.dockSegmentsWritable = deps.setDockSegments !== undefined && writable
+    }
+    if (autoCheckIn !== undefined) {
+      additions.autoCheckIn = autoCheckIn
+      additions.autoCheckInWritable = deps.setAutoCheckIn !== undefined && writable
+    }
+    if (Object.keys(additions).length === 0) return document
+    return { ...document, ...additions } as CodeBuddyWebStatus
   }
   status = withDockPreference(status)
   if (deps.accountStore === undefined) return status
@@ -443,6 +483,9 @@ export async function withAccounts(
     const summaries = await deps.accountStore.summaries()
     const today = localDateKey()
     const accounts = await Promise.all(summaries.map(async (summary) => {
+      if (summary.provider === 'trae' && deps.trae !== undefined) {
+        return deps.trae.webAccount(summary)
+      }
       const account = toWebAccount(summary)
       const accountWithCheckIn: CodeBuddyWebAccount = summary.lastCheckIn === undefined
         ? account
@@ -485,6 +528,7 @@ export function codeBuddyStatusHandler(
   deps: CodeBuddyStatusRouteOptions,
   creditsCache?: { entry?: CreditsCacheEntry },
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  const modelCatalogs = new Map<string, { at: number; models: readonly CodeBuddyModelInfo[] }>()
   return async (req, res) => {
     if (req.method !== 'GET') {
       json(res, 405, { error: 'method not allowed' })
@@ -495,6 +539,60 @@ export function codeBuddyStatusHandler(
       return
     }
     try {
+      const query = new URL(req.url ?? CODEBUDDY_STATUS_PATH, 'http://localhost').searchParams
+      if (query.has('account')) {
+        const id = query.get('account') ?? ''
+        const account = deps.accountStore === undefined
+          ? undefined
+          : (await deps.accountStore.read()).accounts[id]
+        const provider = query.get('provider') ?? account?.provider ?? CODEBUDDY_PROVIDER_ID
+        if (account === undefined || provider !== (account.provider ?? CODEBUDDY_PROVIDER_ID)) {
+          json(res, 404, { error: 'model-account-unavailable' })
+          return
+        }
+        if (account.provider === 'trae') {
+          if (deps.trae === undefined) {
+            json(res, 404, { error: 'model-account-unavailable' })
+            return
+          }
+          json(res, 200, await deps.trae.status(id))
+          return
+        }
+        if (deps.accountStore === undefined) {
+          json(res, 404, { error: 'model-account-unavailable' })
+          return
+        }
+        const store = new CodeBuddyCredentialStore({
+          accountStore: deps.accountStore,
+          accountId: id,
+          refresh: credential => deps.refreshToken !== undefined
+            ? deps.refreshToken(credential)
+            : Promise.reject(new Error('Token refresh unavailable')),
+        })
+        let cached = modelCatalogs.get(id)
+        if ((cached === undefined || Date.now() - cached.at >= 300_000) && deps.client.fetchModels !== undefined) {
+          try {
+            const fetchedAt = Date.now()
+            const models = await deps.client.fetchModels(await store.resolve())
+            cached = { at: fetchedAt, models }
+            modelCatalogs.set(id, cached)
+          } catch {
+            // A catalog failure must not hide the balance.
+          }
+        }
+        const { accountStore: _accountStore, ...scoped } = deps
+        const status = await codeBuddyWebStatus({
+          ...scoped,
+          store,
+          models: () => cached?.models ?? [],
+          modelsLoaded: () => cached !== undefined,
+          catalogMeta: () => cached === undefined
+            ? { source: 'fallback' }
+            : { source: 'upstream', fetchedAt: cached.at },
+        }, creditsCache)
+        json(res, 200, status)
+        return
+      }
       const status = await codeBuddyWebStatus(deps, creditsCache)
       json(res, 200, await withAccounts(deps, status))
     } catch (error: unknown) {
@@ -632,12 +730,32 @@ export function codeBuddyEnabledModelsHandler(
       json(res, 415, { error: 'content-type must be application/json' })
       return
     }
-    const write = deps.setEnabledModels
-    if (write === undefined) {
-      json(res, 501, { error: 'settings-not-writable' })
-      return
-    }
     try {
+      if (deps.trae !== undefined && deps.accountStore !== undefined) {
+        const document = await deps.accountStore.read()
+        const active = document.activeId === undefined ? undefined : document.accounts[document.activeId]
+        if (active?.provider === 'trae') {
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(await readBody(req))
+          } catch {
+            json(res, 400, { error: 'expected {"enabledModels": string[]}' })
+            return
+          }
+          const ids = (parsed as { enabledModels?: unknown } | null)?.enabledModels
+          if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === 'string')) {
+            json(res, 400, { error: 'expected {"enabledModels": string[]}' })
+            return
+          }
+          json(res, 200, { selection: await deps.trae.setModels(ids) })
+          return
+        }
+      }
+      const write = deps.setEnabledModels
+      if (write === undefined) {
+        json(res, 501, { error: 'settings-not-writable' })
+        return
+      }
       const models = deps.models()
       const ids = parseEnabledModels(await readBody(req), models)
       if (ids === undefined) {
@@ -809,10 +927,6 @@ export function codeBuddyCheckInHandler(
       json(res, 415, { error: 'content-type must be application/json' })
       return
     }
-    if (deps.checkIn === undefined) {
-      json(res, 501, { error: 'check-in-unavailable' })
-      return
-    }
     try {
       // An optional `{id}` body targets a specific stored account; otherwise the
       // check-in rides the resolved (active) credential. A malformed body is a
@@ -823,6 +937,23 @@ export function codeBuddyCheckInHandler(
         return
       }
       const targetId = typeof parsed.id === 'string' && parsed.id !== '' ? parsed.id : undefined
+      if (deps.accountStore !== undefined && deps.trae !== undefined) {
+        const document = await deps.accountStore.read()
+        const id = targetId ?? document.activeId
+        if (targetId !== undefined && document.accounts[targetId] === undefined) {
+          json(res, 404, { error: 'account-not-found' })
+          return
+        }
+        const target = id === undefined ? undefined : document.accounts[id]
+        if (target?.provider === 'trae') {
+          json(res, 200, await deps.trae.checkIn(target.id))
+          return
+        }
+      }
+      if (deps.checkIn === undefined) {
+        json(res, 501, { error: 'check-in-unavailable' })
+        return
+      }
       let credential: import('./auth.ts').CodeBuddyCredential
       if (targetId !== undefined && deps.accountStore !== undefined) {
         const target = await deps.accountStore.credentialFor(targetId)
@@ -919,6 +1050,12 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       path: CODEBUDDY_CHECKIN_PATH,
       handler: ownerOnly(codeBuddyCheckInHandler(deps)),
     })
+    const disposeAutoCheckIn = ctx.webServer.register({
+      kind: 'exact',
+      auth: 'required',
+      path: CODEBUDDY_AUTO_CHECK_IN_PATH,
+      handler: ownerOnly(codeBuddyAutoCheckInHandler(deps)),
+    })
     const disposeLoginStart = ctx.webServer.register({
       kind: 'exact',
       auth: 'required',
@@ -962,6 +1099,7 @@ export function registerCodeBuddyStatusRoute(ctx: Context, deps: CodeBuddyStatus
       disposeDockPreference()
       disposeEntrySwitches()
       disposeCheckIn()
+      disposeAutoCheckIn()
       disposeLoginStart()
       disposeLoginPoll()
       disposeSwitch()
@@ -1054,6 +1192,84 @@ function codeBuddyEntrySwitchesHandler(
 }
 
 /**
+ * Local `HH:mm` wall-clock time, 00:00 through 23:59. The scheduler compares
+ * against the host's own clock, so no timezone is stored or accepted.
+ */
+const AUTO_CHECK_IN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
+
+/** The 400 answer for a malformed auto-check-in body. */
+const EXPECTED_AUTO_CHECK_IN =
+  'expected {"enabled"?: boolean, "time"?: "HH:mm"}'
+
+/**
+ * The daily auto-check-in preference route.
+ *
+ * Reads and writes the preference the host scheduler uses; the card's settings
+ * tab sends one optional field at a time so a time edit never toggles the
+ * switch, and a toggle never resets the time. The stored value lives in the
+ * plugin's settings section, so it survives a restart and stays editable
+ * outside the card.
+ */
+function codeBuddyAutoCheckInHandler(
+  deps: CodeBuddyStatusRouteOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req, res) => {
+    if (req.method !== 'POST') {
+      json(res, 405, { error: 'method not allowed' })
+      return
+    }
+    if (!checkLoopbackPost(req, res)) return
+    const read = deps.autoCheckIn
+    const write = deps.setAutoCheckIn
+    if (read === undefined || write === undefined) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const record = body as Record<string, unknown>
+    const patch: CodeBuddyAutoCheckInPatch = {}
+    let touched = 0
+    if (record['enabled'] !== undefined) {
+      if (typeof record['enabled'] !== 'boolean') {
+        json(res, 400, { error: 'enabled must be a boolean' })
+        return
+      }
+      patch.enabled = record['enabled']
+      touched += 1
+    }
+    if (record['time'] !== undefined) {
+      const time = record['time']
+      if (typeof time !== 'string' || !AUTO_CHECK_IN_TIME.test(time)) {
+        json(res, 400, { error: 'time must be "HH:mm" between 00:00 and 23:59' })
+        return
+      }
+      patch.time = time
+      touched += 1
+    }
+    if (touched === 0) {
+      json(res, 400, { error: EXPECTED_AUTO_CHECK_IN })
+      return
+    }
+    const ok = await write(patch)
+    if (!ok) {
+      json(res, 501, { error: 'settings-not-writable' })
+      return
+    }
+    json(res, 200, { ...read(), settingsWritable: true })
+  }
+}
+
+/**
  * Check loopback Host + Origin + JSON content type for a mutating POST.
  *
  * An *absent* Origin is allowed on purpose. `originIsLoopback` already rejects
@@ -1093,6 +1309,35 @@ export function codeBuddyLoginStartHandler(
       return
     }
     if (!checkLoopbackPost(req, res)) return
+    let provider: unknown
+    try {
+      const raw = await readBody(req)
+      if (raw.trim() !== '') {
+        const parsed: unknown = JSON.parse(raw)
+        if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('not an object')
+        provider = (parsed as { provider?: unknown }).provider
+      }
+    } catch {
+      json(res, 400, { error: 'expected {"provider"?: "codebuddy-cli"|"trae"}' })
+      return
+    }
+    if (provider !== undefined && provider !== 'codebuddy-cli' && provider !== 'trae') {
+      json(res, 400, { error: 'unknown provider' })
+      return
+    }
+    if (provider === 'trae') {
+      if (deps.trae === undefined) {
+        json(res, 501, { error: 'login-unavailable' })
+        return
+      }
+      try {
+        const account = await deps.trae.login()
+        json(res, 200, { ok: true, account } satisfies CodeBuddyLoginStartResult)
+      } catch (error: unknown) {
+        json(res, 200, { ok: false, error: safeMessage(error) } satisfies CodeBuddyLoginStartResult)
+      }
+      return
+    }
     if (deps.loginStart === undefined || deps.resolveIdentity === undefined) {
       json(res, 501, { error: 'login-unavailable' })
       return
@@ -1455,6 +1700,8 @@ export function codeBuddyDeleteAccountHandler(
         json(res, 404, { error: 'account not found' })
         return
       }
+      accountCreditsCache.delete(id)
+      usageCache.delete(id)
       await refreshModelsAfterAccountChange(deps)
       json(res, 200, { ok: true })
     } catch (error: unknown) {
@@ -1480,7 +1727,10 @@ async function buildCreditStats(deps: CodeBuddyStatusRouteOptions): Promise<Code
     throw new Error('official-usage fetch unavailable')
   }
   const fetchUsage = deps.fetchUsage
-  const accountList = await deps.accountStore.summaries()
+  // TRAE accounts have their own statistics source and are excluded from the
+  // CodeBuddy aggregation; CodeBuddy accounts aggregate as before.
+  const accountList = (await deps.accountStore.summaries())
+    .filter(account => account.provider !== 'trae')
   const collectedAt = Date.now()
   const accountStats: CodeBuddyWebUsageAccount[] = []
   const dailyMap = new Map<string, CodeBuddyWebUsageDaily>()
@@ -1642,6 +1892,14 @@ export function codeBuddyCreditStatsHandler(
     }
     try {
       if (refresh) usageCache.clear()
+      if (deps.trae !== undefined && deps.accountStore !== undefined) {
+        const document = await deps.accountStore.read()
+        const active = document.activeId === undefined ? undefined : document.accounts[document.activeId]
+        if (active?.provider === 'trae') {
+          json(res, 200, await deps.trae.stats() satisfies CodeBuddyCreditStats)
+          return
+        }
+      }
       const stats = await buildCreditStats(deps)
       json(res, 200, stats satisfies CodeBuddyCreditStats)
     } catch (error: unknown) {
