@@ -41,6 +41,11 @@ export const en = {
   creditTotalCompact: 'Credits {total}',
   creditRate: '· {rate}',
   creditLoading: 'Credits …',
+  traeOperationsCompact: 'Remaining {remain} operations',
+  traeOperationsUsed: 'Used {used} today',
+  traeOperationsLoading: 'Operations …',
+  traeOperationsSignedOut: 'Operations — not signed in',
+  traeOperationsUnavailable: 'Operations unavailable',
   creditSignedOut: 'Credits — not signed in',
   creditUnavailable: 'Credits unavailable',
   dockProvider: 'Provider {provider}',
@@ -61,6 +66,7 @@ export const en = {
   optionalModelsReadOnly: 'This profile stores no settings, so the selection cannot be saved.',
   optionalModelsEmptyWarning: 'No model checked — saving this keeps every model offered.',
   optionalModelsSaveFailed: 'Could not save the selection: {message}',
+  optionalModelsUnavailable: 'The model catalog could not be loaded. Reopen this tab to retry.',
   optionalModelsStale: 'The saved selection has {count} model id(s) that are not in the current catalog: {ids}. Check the models you want to keep and save again.',
   catalogFallbackNotice: 'The model catalog is the built-in static fallback and may be out of date. The plugin is retrying in the background; use "Refresh catalog" to try now.',
   catalogRefresh: 'Refresh catalog',
@@ -86,6 +92,8 @@ export const en = {
   checkInFailed: 'Check-in failed: {message}',
   accountPanelHeading: 'Accounts',
   accountPanelHint: 'Switch or remove CodeBuddy accounts added through OAuth login.',
+  accountLoginProvider: 'Sign-in provider',
+  accountProviderTrae: 'TRAE (China)',
   accountLoginStarting: 'Starting…',
   accountLoginPolling: 'Waiting for sign-in…',
   accountLoginOpen: 'Open login page',
@@ -100,6 +108,7 @@ export const en = {
   tabEntries: 'Entries',
   // —— Account cards (workbuddy-switch style) ——
   accountCardAdd: 'Sign in to add account',
+  accountCardAddTrae: 'Add TRAE account',
   // —— Paste-token import ——
   accountImportOpen: 'Add by pasting tokens',
   accountImportHint: 'Paste the refresh_token from CodeBuddy. The refresh token is the long-lived credential, so it is the one that matters — an access token alone expires and cannot be renewed.',
@@ -213,6 +222,11 @@ export type CodeBuddyCreditKey = Extract<
   | 'creditTotalCompact'
   | 'creditRate'
   | 'creditLoading'
+  | 'traeOperationsCompact'
+  | 'traeOperationsUsed'
+  | 'traeOperationsLoading'
+  | 'traeOperationsSignedOut'
+  | 'traeOperationsUnavailable'
   | 'creditSignedOut'
   | 'creditUnavailable'
   | 'dockProvider'
@@ -266,6 +280,11 @@ export const zh: Record<CodeBuddySettingsKey, string> = {
   creditTotalCompact: '积分 {total}',
   creditRate: '· {rate}',
   creditLoading: '积分 …',
+  traeOperationsCompact: '剩余 {remain} 次',
+  traeOperationsUsed: '今日已用 {used} 次',
+  traeOperationsLoading: '次数 …',
+  traeOperationsSignedOut: '次数 — 未登录',
+  traeOperationsUnavailable: '次数不可用',
   creditSignedOut: '积分 — 未登录',
   creditUnavailable: '积分不可用',
   dockProvider: 'Provider {provider}',
@@ -286,6 +305,7 @@ export const zh: Record<CodeBuddySettingsKey, string> = {
   optionalModelsReadOnly: '当前 profile 不存储配置，无法保存该选择。',
   optionalModelsEmptyWarning: '未勾选任何模型——这样保存等同于提供全部模型。',
   optionalModelsSaveFailed: '保存失败：{message}',
+  optionalModelsUnavailable: '模型目录没有加载成功，重新打开本页签会再试一次。',
   optionalModelsStale: '已保存的选择中有 {count} 个 model id 不在当前目录中：{ids}。请重新勾选要保留的模型并保存。',
   catalogFallbackNotice: '当前模型目录是内置静态兜底清单，可能已过期。插件正在后台重试；也可以点「刷新模型目录」立即重试。',
   catalogRefresh: '刷新模型目录',
@@ -311,6 +331,8 @@ export const zh: Record<CodeBuddySettingsKey, string> = {
   checkInFailed: '签到失败：{message}',
   accountPanelHeading: '账号管理',
   accountPanelHint: '切换或删除通过 OAuth 登录添加的 CodeBuddy 账号。',
+  accountLoginProvider: '登录账号来源',
+  accountProviderTrae: 'TRAE 国内版',
   accountLoginStarting: '正在启动…',
   accountLoginPolling: '等待登录…',
   accountLoginOpen: '打开登录页',
@@ -325,6 +347,7 @@ export const zh: Record<CodeBuddySettingsKey, string> = {
   tabEntries: '入口',
   // —— 账号卡片（workbuddy-switch 同款） ——
   accountCardAdd: '登录并添加账号',
+  accountCardAddTrae: '添加 TRAE 账号',
   // —— 粘贴 Token 导入 ——
   accountImportOpen: '粘贴 Token 添加',
   accountImportHint: '粘贴 CodeBuddy 的 refresh_token。refresh_token 是长期凭证，是关键的那个——单独一个 access_token 会过期且无法续期。',

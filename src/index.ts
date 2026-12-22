@@ -29,6 +29,8 @@ import { CODEBUDDY_DOCK_SEGMENTS } from './status-paths.ts'
 import type { CodeBuddyDockSegment } from './status-paths.ts'
 import type { CodeBuddyEntrySwitches } from './status-paths.ts'
 import type { CodeBuddyCatalogRefreshResult } from './status-paths.ts'
+import { applyTraeIntegration } from './trae-integration.ts'
+import { createCodeBuddyAccounts } from './codebuddy-accounts.ts'
 
 export { CODEBUDDY_PROVIDER, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, createCodeBuddyAdapter, type CodeBuddyAdapter, type CodeBuddyModelOverride } from './adapter.ts'
 export { createCodeBuddyShim, type CodeBuddyShim } from './shim.ts'
@@ -277,6 +279,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
   const config = unwrapConfig(rawConfig)
   const client = new CodeBuddyUpstreamClient()
   const accountStore = new AccountStore()
+  const trae = applyTraeIntegration(ctx, accountStore)
   const store = new CodeBuddyCredentialStore({
     ...config.authFile === undefined ? {} : { cliPath: config.authFile },
     refresh: credential => client.refreshToken(credential),
@@ -440,6 +443,10 @@ export function apply(ctx: Context, rawConfig: Config): void {
     return true
   }
 
+  const accountChanged = async (): Promise<void> => {
+    await trae.accountChanged()
+  }
+
   // Same-origin status route backing the Plugin-configuration card; the
   // webServer service is optional (a headless profile serves no browser).
   ctx.inject(['webServer'], webCtx => registerCodeBuddyStatusRoute(webCtx, {
@@ -461,6 +468,8 @@ export function apply(ctx: Context, rawConfig: Config): void {
     refreshToken: credential => client.refreshToken(credential),
     fetchUsage: credential => client.fetchUsage(credential),
     accountStore,
+    trae,
+    accountChanged,
     loginStart: identity => startOAuthLogin(identity),
     loginPoll: (state, identity) => pollOAuthLogin(state, identity),
     resolveIdentity: () => ensureClientIdentity(),
@@ -506,7 +515,14 @@ export function apply(ctx: Context, rawConfig: Config): void {
         let releaseAdapter: (() => void) | undefined
         let releaseDirectory: (() => void) | undefined
         try {
-          releaseAdapter = ctx.llm.registerAdapter([CODEBUDDY_PROVIDER], codebuddy.adapter)
+          releaseAdapter = ctx.llm.registerAdapter([CODEBUDDY_PROVIDER], createCodeBuddyAccounts(ctx, accountStore, {
+            shim,
+            store,
+            catalog,
+            enabledModels,
+            modelOverrides: () => current().modelOverrides,
+            resolveAttachments: () => ctx.get('attachments'),
+          }, codebuddy))
           releaseDirectory = ctx.llm.registerConfigurableProviders([{
             provider: CODEBUDDY_PROVIDER,
             displayName: 'CodeBuddy',

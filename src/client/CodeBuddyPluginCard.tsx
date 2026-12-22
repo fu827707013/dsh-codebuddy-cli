@@ -5,6 +5,7 @@ import type { CSSProperties } from 'react'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   CODEBUDDY_CATALOG_REFRESH_PATH,
+  CODEBUDDY_CHECKIN_PATH,
   CODEBUDDY_DOCK_PREFERENCE_PATH,
   CODEBUDDY_DOCK_SEGMENTS,
   CODEBUDDY_MODELS_PATH,
@@ -12,6 +13,7 @@ import {
 } from '../status-paths.ts'
 import type {
   CodeBuddyCatalogSource,
+  CodeBuddyCheckInOutcome,
   CodeBuddyDockSegment,
   CodeBuddyWebModelBadge,
   CodeBuddyWebModelSelection,
@@ -612,6 +614,12 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
   const title = t('title')
   const accounts = 'accounts' in status && status.accounts !== undefined ? status.accounts : []
   const signedIn = status.status === 'signed-in'
+  // CodeBuddy statistics aggregate every CodeBuddy account. TRAE only exposes
+  // its active account's partial summary, so show just that account for TRAE.
+  const activeAccount = accounts.find(account => account.active)
+  const statsAccounts = activeAccount?.provider === 'trae'
+    ? [activeAccount]
+    : accounts.filter(account => account.provider !== 'trae')
   // Remaining-credit tab: pick one account to inspect (defaults to the first).
   const remainingOptions = accounts.map(account => ({ accountId: account.id, accountName: account.nickname ?? account.uid ?? account.id }))
   const effectiveRemainingAccount = remainingAccount !== null && accounts.some(a => a.id === remainingAccount)
@@ -742,6 +750,9 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
           {signedIn && status.selection !== undefined ? (
             <ModelSelection selection={status.selection} catalogSource={status.catalogSource} onSaved={() => { void refresh() }} t={t} />
           ) : null}
+          {signedIn && status.selection === undefined && status.modelsUnavailable === true ? (
+            <p className={css.rowHint}>{t('optionalModelsUnavailable')}</p>
+          ) : null}
           {signedIn && status.models !== undefined && status.models.length > 0 ? (
             <div className={css.group}>
               <h3 className={css.groupTitle}>{t('modelsHeading')}</h3>
@@ -756,7 +767,7 @@ export function CodeBuddyConfigBody({ t }: { t: CodeBuddyPluginCardInjected['t']
       {tab === 'stats' ? (
         <div role="tabpanel" id={`${tabBaseId}-panel-stats`} aria-labelledby={`${tabBaseId}-tab-stats`}>
           <CreditStatsPanel
-            accounts={accounts}
+            accounts={statsAccounts}
             onChanged={handleChanged}
             t={t as unknown as import('./CreditStatsPanel.tsx').CreditStatsPanelInjected['t']}
           />

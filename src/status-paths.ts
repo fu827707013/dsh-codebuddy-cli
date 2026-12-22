@@ -162,6 +162,22 @@ export interface CodeBuddyWebCredits {
   accounts: readonly CodeBuddyWebCreditAccount[]
 }
 
+/**
+ * TRAE chat-operation counter for the composer dock.
+ *
+ * TRAE consumer plans meter chat calls (e.g. 58 free operations per day), not
+ * credits. `used` is counted locally from accepted calls; `quota`/`resetsAtMs`
+ * are learned from TRAE's 4031 error frame, so `remaining` only exists once
+ * that frame has been observed. Without it the dock shows `used` only.
+ */
+export interface CodeBuddyTraeOperations {
+  used: number
+  quota?: number
+  remaining?: number
+  resetsAtMs?: number
+  dimension?: string
+}
+
 /** Billing convenience facts for one model, rendered as card badges. */
 export interface CodeBuddyWebModelBadge {
   id: string
@@ -273,6 +289,8 @@ export interface CodeBuddyEnabledModelsRequest {
 
 /** One stored account as the card's account panel renders it. */
 export interface CodeBuddyWebAccount {
+  provider?: 'codebuddy-cli' | 'trae'
+  checkInMessage?: string
   /** Stable client-side id. */
   id: string
   /** Upstream user id. */
@@ -296,6 +314,7 @@ export interface CodeBuddyWebAccount {
 
 /** The login start response the card renders. */
 export interface CodeBuddyLoginStartResult {
+  account?: CodeBuddyWebAccount
   /** Whether the login URL was generated successfully. */
   ok: boolean
   /** The URL the user should open in their browser. */
@@ -424,14 +443,16 @@ export interface CodeBuddyWebUsageAccount {
 
 /** Aggregated credit statistics document for the panel. */
 export interface CodeBuddyCreditStats {
+  usageUnavailable?: boolean
+  message?: string
   status: 'complete' | 'partial' | 'unavailable'
   rangeStart: string
   rangeEnd: string
   collectedAt: number
   summary: {
-    usageToday: number
-    usage7Days: number
-    usageThisMonth: number
+    usageToday: number | null
+    usage7Days: number | null
+    usageThisMonth: number | null
   }
   daily: readonly CodeBuddyWebUsageDaily[]
   models: readonly CodeBuddyWebUsageModel[]
@@ -469,6 +490,8 @@ export type CodeBuddyWebStatus =
     expiresAt?: number
     credits?: CodeBuddyWebCredits
     creditsError?: string
+    /** TRAE chat-operation counter (present on TRAE accounts). */
+    operations?: CodeBuddyTraeOperations
     /** Billing convenience facts for the models the plugin serves. */
     models?: readonly CodeBuddyWebModelBadge[]
     /** Whole-catalog rate/name maps for the composer dock's current-model read. */
@@ -496,5 +519,7 @@ export type CodeBuddyWebStatus =
     dockSegments?: readonly CodeBuddyDockSegment[]
     /** See the signed-out variant: whether the segment choice can be saved. */
     dockSegmentsWritable?: boolean
+    /** Set when the upstream catalog has never loaded for this account. */
+    modelsUnavailable?: boolean
     }
   | { status: 'error'; message: string }
