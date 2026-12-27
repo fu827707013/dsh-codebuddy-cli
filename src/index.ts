@@ -10,7 +10,7 @@ import z from '@deepseek-ai/schemastery'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-attachment'
 // Type-only: declares the `llm/models-updated` event, emitted after a live
-// catalog replaces the fallback (DSH 0.3's browser model directory listens).
+// catalog replaces the fallback (DSH 0.3+'s browser model directory listens).
 import type {} from '@deepseek-ai/dsh-llm'
 import { CodeBuddyCredentialStore } from './auth.ts'
 import { CodeBuddyCatalog } from './catalog.ts'
@@ -311,7 +311,7 @@ export function apply(ctx: Context, rawConfig: Config): void {
     apply: (models, fetchedAt) => {
       catalog.set(models, fetchedAt)
       invalidate?.()
-      // DSH 0.3 caches the model directory in the browser and reloads it on
+      // DSH 0.3+ caches the model directory in the browser and reloads it on
       // `llm/models-updated`. Swapping the adapter snapshot alone leaves the
       // picker on the fallback it read at registration.
       ctx.emit('llm/models-updated', CODEBUDDY_PROVIDER)

@@ -4,7 +4,6 @@ import { PiAiAdapter } from "@deepseek-ai/dsh-llm-pi-ai";
 import { Context } from "@deepseek-ai/cordis";
 import { SettingsNamespace } from "@deepseek-ai/dsh-settings";
 import { AttachmentStore } from "@deepseek-ai/dsh-attachment";
-//#region src/client-identity.d.ts
 /**
  * CodeBuddy client identity: the headers the upstream uses to attribute a
  * request to a client product and version.
@@ -100,8 +99,6 @@ declare function clientIdentityHeaders(identity: CodeBuddyClientIdentity): Recor
  * @returns the resolved identity.
  */
 declare function resolveClientIdentity(explicitPath?: string): Promise<CodeBuddyClientIdentity>;
-//#endregion
-//#region src/status-paths.d.ts
 /**
  * One piece of the composer credit line.
  *
@@ -132,8 +129,6 @@ interface CodeBuddyCheckInOutcome {
  * card says so rather than presenting it as a normal catalog.
  */
 type CodeBuddyCatalogSource = 'fallback' | 'upstream';
-//#endregion
-//#region src/upstream.d.ts
 /** CodeBuddy region selected by the credential's login domain. */
 type CodeBuddyRegion = 'cn' | 'global';
 /** Upstream failure classes the shim maps onto distinct HTTP answers. */
@@ -367,8 +362,6 @@ declare class CodeBuddyUpstreamClient {
    */
   checkIn(credential: CodeBuddyCredential): Promise<CodeBuddyCheckInOutcome>;
 }
-//#endregion
-//#region src/account-store.d.ts
 /** Current on-disk format version; readers reject others. */
 declare const ACCOUNTS_FORMAT_VERSION = 1;
 /** On-disk shape of the accounts document. */
@@ -458,8 +451,6 @@ declare class AccountStore {
   /** Convert a stored account to a CodeBuddyCredential. */
   private toCredential;
 }
-//#endregion
-//#region src/auth.d.ts
 /** Normalized CodeBuddy credential, timestamps in epoch milliseconds. */
 interface CodeBuddyCredential {
   accessToken: string;
@@ -578,8 +569,6 @@ declare class CodeBuddyCredentialStore {
   /** Whether any auth-directory candidate yields a credential; diagnostics only. */
   cliFilePresent(): Promise<boolean>;
 }
-//#endregion
-//#region src/catalog.d.ts
 /** One model entry the adapter exposes. */
 type CodeBuddyModelInfo = CodeBuddyUpstreamModel;
 /**
@@ -649,8 +638,6 @@ interface CodeBuddyCatalogMeta {
  * @returns the models the picker should offer, in catalog order.
  */
 declare function filterEnabledModels(models: readonly CodeBuddyModelInfo[], enabled: readonly string[] | undefined): readonly CodeBuddyModelInfo[];
-//#endregion
-//#region src/shim.d.ts
 /** Minimal logger surface the plugin context already provides. */
 interface ShimLogger {
   warn(...args: unknown[]): void;
@@ -684,8 +671,6 @@ interface CodeBuddyShimOptions {
  * is the boundary, and the upstream credential comes from the store alone.
  */
 declare function createCodeBuddyShim(options: CodeBuddyShimOptions): CodeBuddyShim;
-//#endregion
-//#region src/adapter.d.ts
 /** Provider route this bundle owns. */
 declare const CODEBUDDY_PROVIDER = "codebuddy-cli";
 /** Provider idle ceiling while one stream read is outstanding. */
@@ -731,8 +716,6 @@ interface CodeBuddyAdapter {
  * ephemeral port applies from the first snapshot after startup.
  */
 declare function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBuddyAdapter;
-//#endregion
-//#region src/host-heartbeat.d.ts
 /**
  * Host-side heartbeat: a small JSON file written under `$DSH_HOME` once the
  * `codebuddy` provider is registered. The status CLI reads it to report
@@ -796,8 +779,6 @@ declare function processStartTimeMs(pid: number): number | undefined;
  * (e.g. unsupported platform) the check degrades to plain PID liveness.
  */
 declare function isHeartbeatProcessAlive(heartbeat: CodeBuddyHostHeartbeat): boolean;
-//#endregion
-//#region src/index.d.ts
 /** Stable Cordis plugin name. */
 declare const name = "llm-codebuddy-cli";
 /** The model registry required before the provider can register. */
@@ -914,5 +895,4 @@ declare const Config: z<Config>;
  * upstream never leaves the provider empty.
  */
 declare function apply(ctx: Context, rawConfig: Config): void;
-//#endregion
 export { CODEBUDDY_AUTH_FILENAME, CODEBUDDY_AUTH_FILE_ENV, CODEBUDDY_HOST_HEARTBEAT_FILENAME, CODEBUDDY_IDE_NAME, CODEBUDDY_IDE_TYPE, CODEBUDDY_PROVIDER, CODEBUDDY_SETTINGS_NS, CODEBUDDY_STREAM_IDLE_TIMEOUT_MS, CODEBUDDY_UNKNOWN_VERSION, type CodeBuddyAdapter, type CodeBuddyAuthStatus, CodeBuddyCatalog, type CodeBuddyChatResult, type CodeBuddyClientIdentity, type CodeBuddyCredential, CodeBuddyCredentialStore, type CodeBuddyCreditAccount, type CodeBuddyCredits, type CodeBuddyEffort, type CodeBuddyHostHeartbeat, type CodeBuddyModelBilling, type CodeBuddyModelInfo, type CodeBuddyModelOverride, type CodeBuddyModelReasoning, type CodeBuddyRefreshOutcome, type CodeBuddyShim, CodeBuddyUpstreamClient, type CodeBuddyUpstreamModel, type CodeBuddyUsageDaily, type CodeBuddyUsageRow, type CodeBuddyUsageStats, Config, DEFAULT_DOCK_SEGMENTS, DOCK_SEGMENTS, DockSegment, FALLBACK_CODEBUDDY_MODELS, type UpstreamErrorKind, apply, classifyUpstreamError, clearHostHeartbeat, clientIdentityHeaders, codebuddyHostHeartbeatPath, codebuddyOwnAuthPath, createCodeBuddyAdapter, createCodeBuddyShim, defaultAuthDir, defaultAuthDirCandidates, filterEnabledModels, inject, isHeartbeatProcessAlive, name, normalizeCredits, parseCodeBuddyAuth, prepareChatBody, processStartTimeMs, readHostHeartbeat, regionOf, resolveClientIdentity, resolveCodeBuddyCliVersion, userAgentFor };
