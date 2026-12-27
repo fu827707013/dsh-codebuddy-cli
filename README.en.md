@@ -26,13 +26,12 @@ Prerequisite: the CodeBuddy CLI is installed and signed in (the plugin reuses th
 
 > **Install this local checkout (while 0.5.0 is not on npm yet)**: call `plugin_manager(action: "install_bundle", target: "<clone>/dsh-codebuddy-cli")` in DSH, or run `dsh plugin --profile <profile> add <clone>/dsh-codebuddy-cli`. Directory installs are links — do not move or delete the clone afterwards. After changing source, run `pnpm run build` and reload the plugin.
 
-This plugin `0.5.0` targets **DSH `0.3.0-rc.2` and above, below `0.4.0`** (`engines.dsh: ^0.3.0-rc.2`) and follows the DSH 0.3 plugin contract:
+This fork targets **DSH `0.4.0-rc.1` and above, below `0.5.0`** (`engines.dsh: ^0.4.0-rc.1`), with dependencies aligned to the ones shipped by DSH 0.4: `@deepseek-ai/cordis ~4.3.0`, `@deepseek-ai/schemastery ~3.21.0`, and `@earendil-works/pi-ai ^1.11.0`:
 
-- Client plugins run on React 19 and register the 0.3 slot set; the removed `@deepseek-ai/dsh-client-ui-settings-plugins` package is no longer referenced.
-- The `dsh-llm-pi-ai` resolved profile supplies the 0.3 image-budget fields (`maxRequestImages`, `imageOffloadCountQuantum`, `requestImageBudgetCount`, `maxImageBytes`), fixing image-bearing requests that DSH 0.3 rejected.
-- After the live catalog replaces the static fallback, the plugin emits `llm/models-updated` so DSH 0.3's model directory refreshes immediately; account switches/logins also re-fetch the catalog.
+- The code keeps the 0.3 plugin contract (React 19, the `settings.section` slot set, the `llm/models-updated` event, the `dsh-llm-pi-ai` image-budget fields) and passes typecheck, tests, and build against the 0.4.0-rc.1 dependencies.
+- The DSH 0.4 breaking items (`@deepseek-ai/dsh-llm/types`, `std:timer`, `EventOptions`, Cordis associated service keys with `:`) do not affect this plugin.
 
-**On DSH `0.2.x`? Install `0.4.16` instead** (`npm i dsh-codebuddy-cli@0.4.16`): that release targets `0.2.1-rc.2` through `<0.4.0` (including 0.3.x) and is the last of the 0.4 line. Older `0.1.x` hosts can install `0.3.0`. `0.5.0` onwards targets DSH 0.3 only and no longer supports older hosts.
+**On DSH `0.3.x`? Install upstream `0.5.1`** (`npm i dsh-codebuddy-cli@0.5.1`, `engines.dsh: ^0.3.0-rc.2`). On DSH `0.2.x` install `0.4.16`; older `0.1.x` hosts can install `0.3.0`.
 
 `0.4.16` fixes two issues: the model catalog was fetched only once at startup and a failed fetch left the static fallback serving indefinitely with no provenance ([#18](https://github.com/fu827707013/dsh-codebuddy-cli/issues/18)), and DSH 0.3.0's new required `requestImageBudgetCount` was missing from the hand-built provider profile, making every image-bearing request fail with `INVALID_ATTACHMENT_REF` ([#22](https://github.com/fu827707013/dsh-codebuddy-cli/issues/22)). The catalog now refreshes on a TTL, retries with backoff and can be refreshed manually; an `enabledModels` selection that matches nothing in the catalog is no longer treated as unset. `engines.dsh` now covers DSH `<0.4.0` (including the 0.3.x line).
 
@@ -97,7 +96,7 @@ dsh plugin --profile web exec dsh-codebuddy-cli logout                          
 
 ## Known limitations
 
-- Verified on the **Windows** DSH Desktop profile (`0.3.0-rc.2`, Node 24.22+); macOS and Linux follow the same directory-probing logic but are untested. Under WSL the Windows environment variables must be visible, or set `CODEBUDDY_CLI_AUTH_FILE` explicitly.
+- Verified on the **Windows** DSH Desktop profile (`0.4.0-rc.1`, Node 24.22+) via typecheck, tests, and build; macOS and Linux follow the same directory-probing logic but are untested. Under WSL the Windows environment variables must be visible, or set `CODEBUDDY_CLI_AUTH_FILE` explicitly.
 - Relies on the CodeBuddy CLI's client interface (not an official open API); CLI updates may require plugin adjustments.
 - The model list comes from the server: fetched at startup and refreshed on a TTL afterwards (a successful fetch also emits `llm/models-updated` so DSH reloads its model directory); a failed fetch retries with backoff, and account changes trigger another attempt. Meanwhile the plugin serves its built-in static list (18 models, updated per release) and the card marks it as the static fallback. The fallback never decides whether a saved `enabledModels` selection is stale, and the Available models tab has a **Refresh catalog** button for an immediate retry without restarting DSH (#18). The static list is an offline fallback only, not the installed CLI's live roster.
 

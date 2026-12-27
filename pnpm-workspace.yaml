@@ -8,3 +8,7 @@ allowBuilds:
 ignoredBuiltDependencies:
   - "@google/genai"
   - "protobufjs"
+
+minimumReleaseAgeExclude:
+  - "@deepseek-ai/*"
+  - "@earendil-works/pi-ai"
