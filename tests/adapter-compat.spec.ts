@@ -42,7 +42,7 @@ function objectLiteralAfter(anchor: string): string {
   throw new Error(`unbalanced object literal after: ${anchor}`)
 }
 
-describe('resolved profile carries every field the 0.3 host reads', () => {
+describe('resolved profile carries every field the 0.4 host reads', () => {
   const literal = objectLiteralAfter('const profile: ResolvedPiAiProviderProfile =')
 
   it('declares modelErrors, which the host dereferences on every model lookup', () => {
@@ -86,13 +86,13 @@ describe('resolved profile carries every field the 0.3 host reads', () => {
     ]) {
       expect(budgets, `missing ${field}`).toContain(field)
     }
-    // The public config spelling is not read from a resolved profile on 0.3;
+    // The public config spelling is not read from a resolved profile on 0.3/0.4;
     // keeping it instead of requestImageBudgetCount produced NaN budgets.
     expect(budgets).not.toContain('requestImageMaxBytes')
   })
 
   it('types the profile against the installed host declaration', () => {
-    // DSH 0.3 is the only supported host, so the literal must satisfy
+    // DSH 0.4 is the only supported host, so the literal must satisfy
     // `ResolvedPiAiProviderProfile` directly; no cast may hide drift.
     expect(adapterSource).toContain('const profile: ResolvedPiAiProviderProfile =')
     expect(adapterSource).not.toContain('as unknown as ResolvedPiAiProviderProfile')
@@ -117,7 +117,7 @@ describe('pi-ai host contract', () => {
 
 describe('image request budget guard (#22)', () => {
   it('resolves the host formula to a positive integer rather than NaN', () => {
-    // Mirrors dsh-llm-pi-ai 0.3.0's resolveImageRequestBudget:
+    // Mirrors dsh-llm-pi-ai 0.3.0/0.4.0's resolveImageRequestBudget:
     //   allocatedBytes = floor(maxRequestImageBytes / requestImageBudgetCount / 4) * 3
     //   maxImageBytes  = min(allocatedBytes, maxImageBytes ?? catalog ?? 1 MiB)
     // Before the fix requestImageBudgetCount was undefined and every step was NaN,

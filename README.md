@@ -28,13 +28,13 @@
 
 > **从本仓库的本地构建安装（尚未发布到 npm 时）**：在 DSH 中调用 `plugin_manager(action: "install_bundle", target: "<克隆目录>/dsh-codebuddy-cli")`，或执行 `dsh plugin --profile <profile> add <克隆目录>/dsh-codebuddy-cli`。目录安装是 link 方式，安装后不要移动或删除克隆目录；更新源码后重新 `pnpm run build` 并重载插件即可。
 
-本插件 `0.5.0` 面向 **DSH `0.3.0-rc.2` 及以上、`0.4.0` 以下**（`engines.dsh: ^0.3.0-rc.2`），按 DSH 0.3 的插件契约适配：
+本插件 `0.6.0` 面向 **DSH `0.4.0-rc.1` 及以上、`0.5.0` 以下**（`engines.dsh: ^0.4.0-rc.1`），基于上游 `v0.5.1` 的模型目录刷新、每模型上限覆盖等改动，在 **DSH `0.4.0-rc.1`** 上重新构建并验证：
 
-- 客户端插件运行在 React 19，`settings.section` 等槽位按 0.3 声明；移除了已删除的 `@deepseek-ai/dsh-client-ui-settings-plugins` 引用。
-- `dsh-llm-pi-ai` 的图片预算字段按 0.3 的 resolved profile 提供（`maxRequestImages`、`imageOffloadCountQuantum`、`requestImageBudgetCount`、`maxImageBytes`），修复 0.3 上带图片请求被拒绝的问题。
-- 动态模型清单拉取完成后发出 `llm/models-updated`，让 DSH 0.3 的模型目录立即刷新；切换/登录账号后也会重新拉取。
+- 宿主与构建依赖升级到 DSH `0.4.0-rc.1`（Cordis 4.3、Schemastery 3.21、pi-ai 1.11、React 19.3）；0.4 的 `PiAiAdapter` 仍读取 `modelErrors`、`configuredMaxTokens`、`piProvider` 与同一组图片预算字段，插件的 resolved profile 无需改写。
+- 客户端继续使用 `settings.section`、`plugins.bundle.config` / `plugins.row.config`、`sidebar.panellist` / `main` 与 `conversation.composer.dock`，这些槽位在 0.4 下均正常激活。
+- 保留 `llm/models-updated` 通知与目录 TTL/退避刷新，0.4 下模型选择器仍会随实时目录、账号切换与手动刷新更新；CodeBuddy 自有模型走 pi-ai 1.11 的兼容协议，不受 1.11 内置目录删改影响。
 
-**DSH `0.2.x` 用户请安装 `0.4.16`**（`npm i dsh-codebuddy-cli@0.4.16`）：那一版同时支持 `0.2.1-rc.2` 至 `<0.4.0`（含 0.3.x），也是 0.4 系列的最后一个版本。更早的 `0.1.x` 可安装 `0.3.0`。`0.5.0` 起只支持 DSH 0.3，不再向下兼容旧宿主。
+**DSH `0.3.x` 用户请安装 `0.5.1`**（`npm i dsh-codebuddy-cli@0.5.1`）；**DSH `0.2.x` 用户请安装 `0.4.16`**（`npm i dsh-codebuddy-cli@0.4.16`）：0.4.16 同时支持 `0.2.1-rc.2` 至 `<0.4.0`（含 0.3.x），是 0.4 系列最后一个版本。0.5.x 只支持 DSH 0.3，0.6.x 只支持 DSH 0.4，不再向下兼容旧宿主；更早的 `0.1.x` 可安装 `0.3.0`。
 
 ```sh
 # Web（推荐，自带预构建产物）
@@ -97,7 +97,7 @@ dsh plugin --profile web exec dsh-codebuddy-cli logout                          
 
 ## 已知限制
 
-- 在 **Windows** 的 DSH Desktop profile（`0.3.0-rc.2`、Node 24.22+）下验证通过；macOS / Linux 走同样的目录探测逻辑但未做实测。WSL 需保证 Windows 环境变量可见，否则请用 `CODEBUDDY_CLI_AUTH_FILE` 指定实际位置。
+- 在 **Windows** 的 DSH Desktop profile（`0.4.0-rc.1`、Node 24.22+）下验证通过；macOS / Linux 走同样的目录探测逻辑但未做实测。WSL 需保证 Windows 环境变量可见，否则请用 `CODEBUDDY_CLI_AUTH_FILE` 指定实际位置。
 - 依赖 CodeBuddy CLI 的客户端接口（非官方开放 API），CLI 更新后插件可能需要随之调整。
 - 模型清单以服务端数据为准：启动后拉取并按 TTL 刷新，失败按退避间隔重试，拉取完成后会发出 `llm/models-updated` 通知 DSH 刷新选择器。拉取失败期间回退到内置的静态清单（18 个模型，随版本更新）并在卡片上标注「静态兜底」；「可选模型」页提供「刷新模型目录」按钮，可立即重试，不必重启 DSH。静态兜底不参与 `enabledModels` 的失效判定（#18）；它只作离线兜底，不代表已安装 CLI 的实时模型列表。
 - 粘贴 Token 添加账号**不适用于**密码登录与企业 SSO：这两种方式都必须走浏览器交互，Token 无法替代。同时，若服务端已把该会话标记为失效（返回 `12153 Offline user session not found`），则 `access_token` 与 `refresh_token` 会一起失效，只能重新登录后再粘贴。

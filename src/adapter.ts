@@ -366,7 +366,7 @@ export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBu
   /**
    * Build the resolved profile for the CodeBuddy route.
    *
-   * It carries the resolved fields `PiAiAdapter` reads on DSH 0.3:
+   * It carries the resolved fields `PiAiAdapter` reads on DSH 0.3 and 0.4:
    * `modelErrors`, `configuredMaxTokens`, `piProvider`, the retry policy, and
    * the image budgets above. The empty maps are honest values — this adapter
    * reports no per-model failures and configures no output caps.
