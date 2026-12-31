@@ -58,4 +58,39 @@ describe('per-model modelOverrides on the adapter (#19)', () => {
     expect(models.find(model => model.id === 'glm-5.3')?.maxTokens).toBe(8_000)
     expect(models.find(model => model.id === 'deepseek-v4.1-flash')?.maxTokens).toBe(128_000)
   })
+
+  it('reuses the built pi-ai descriptors until the catalog or overrides change', () => {
+    const catalog = new CodeBuddyCatalog()
+    catalog.set(FALLBACK_CODEBUDDY_MODELS, 1_700_000_000_000)
+    let overrides: CodeBuddyModelOverrides | undefined
+    const built = createCodeBuddyAdapter({
+      shim,
+      store: {} as unknown as Parameters<typeof createCodeBuddyAdapter>[0]['store'],
+      catalog,
+      modelOverrides: () => overrides,
+    })
+    const provider = () => (built.adapter as unknown as {
+      current(): {
+        profiles: Map<string, {
+          piProvider?: { getModels(): Array<{ id: string; maxTokens: number }> }
+        }>
+      }
+    }).current().profiles.get('codebuddy-cli')?.piProvider!
+
+    const first = provider().getModels()
+    // Repeated lookups with unchanged inputs reuse the same descriptor array.
+    expect(provider().getModels()).toBe(first)
+
+    overrides = { 'glm-5.3': { maxTokens: 8_000 } }
+    const afterOverride = provider().getModels()
+    expect(afterOverride).not.toBe(first)
+    expect(afterOverride.find(model => model.id === 'glm-5.3')?.maxTokens).toBe(8_000)
+    expect(provider().getModels()).toBe(afterOverride)
+
+    catalog.set(FALLBACK_CODEBUDDY_MODELS.slice(0, 2), 1_700_000_000_001)
+    const afterCatalog = provider().getModels()
+    expect(afterCatalog).not.toBe(afterOverride)
+    expect(afterCatalog.map(model => model.id))
+      .toEqual(FALLBACK_CODEBUDDY_MODELS.slice(0, 2).map(model => model.id))
+  })
 })
