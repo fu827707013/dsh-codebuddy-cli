@@ -220,6 +220,21 @@ function unwrapVolatileValue<T>(value: unknown): T {
   return value as T
 }
 
+/**
+ * Whether a parsed Config carries Loader-managed volatile references.
+ *
+ * DSH parses every `volatile` field of the Config schema into a stable
+ * reference; the Loader updates those references in place when the profile
+ * patch changes. A direct `apply()` call (or a host without the Loader
+ * hand-off) receives plain values instead.
+ */
+function hasVolatileConfig(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const fields = Object.values(value)
+  return fields.length > 0 && fields.every(field =>
+    typeof field === 'object' && field !== null && typeof (field as { get?: unknown }).get === 'function')
+}
+
 /** Detach the plain Config view from the loader's volatile fields. */
 function unwrapConfig(value: unknown): Config {
   if (typeof value !== 'object' || value === null) return {}
@@ -335,19 +350,68 @@ export function apply(ctx: Context, rawConfig: Config): void {
     }
   }
 
-  // The authoritative configuration read. The settings document is the source
-  // of truth once it exists, so read the live section on every call rather than
-  // keeping the value DSH passed at startup: a live edit would otherwise keep
-  // serving the startup snapshot until the host restarts.
+  // Every field of Config is volatile, so the parsed config DSH hands to apply
+  // holds stable references the Loader updates in place on every profile-patch
+  // change. Reading those references is O(fields) and always current; it must
+  // never go through settings.describe(), because SettingsForms.describe()
+  // calls ConfigEditor.configuration() -> loadProfileDirectory() and reloads
+  // the entire profile (manifests, patch YAML, structuredClone) on every call.
+  // Doing that per model lookup blocked the Host main thread for 1.5-2.2s at a
+  // time (#31). The upstream providers read their volatile fields the same way
+  // (dsh-llm-deepseek plainOptions(), dsh-llm-pi-ai own()).
+  const hasLiveConfig = hasVolatileConfig(rawConfig)
+  let settingsConfig: Config | undefined
+
+  /**
+   * The authoritative configuration read.
+   *
+   * Non-volatile config (a direct apply() call) has no live references, so it
+   * keeps a cached describe() snapshot instead; the change listeners below drop
+   * that cache on settings/loader updates, keeping describe() off repeated
+   * model queries even there.
+   */
   const readLiveConfig = (): Config => {
+    if (hasLiveConfig) return unwrapConfig(rawConfig)
     const settings = ctx.get('settings')
     if (settings === undefined) return config
+    if (settingsConfig !== undefined) return settingsConfig
     const namespace = settingsCompatNamespace(ctx)
     const descriptor = settings.describe().find(entry => String(entry.ns) === namespace)
-    if (descriptor === undefined) return config
-    return unwrapConfig(descriptor.value)
+    settingsConfig = descriptor === undefined ? config : unwrapConfig(descriptor.value)
+    return settingsConfig
   }
   let current = (): Config => readLiveConfig()
+
+  /**
+   * React to a live configuration change.
+   *
+   * Model reads take their values straight from the volatile references, so
+   * the only eager mirror to keep in sync is the auth-file override inside the
+   * credential store. For non-volatile hosts the cached settings snapshot is
+   * dropped and re-read on a microtask, so a document-updated emitted from
+   * inside settings.describe() can never re-enter it synchronously.
+   */
+  const onLiveConfigChanged = (): void => {
+    settingsConfig = undefined
+    if (hasLiveConfig) {
+      store.setCliPath(readLiveConfig().authFile)
+      return
+    }
+    queueMicrotask(() => {
+      store.setCliPath(readLiveConfig().authFile)
+    })
+  }
+
+  // The Loader commits volatile references and emits this event on the plugin
+  // fiber after a profile-patch edit or profile reload. It covers edits made
+  // without a settings form (headless profiles, hand-edited cordis.patch.yml)
+  // as well as settings-form writes.
+  const loaderEvents = ctx as unknown as {
+    on(event: 'loader/volatile-update', listener: (paths: readonly (readonly string[])[]) => void): () => void
+  }
+  loaderEvents.on('loader/volatile-update', () => {
+    onLiveConfigChanged()
+  })
   const enabledModels = (): readonly string[] | undefined => current().enabledModels
 
   /**
@@ -471,11 +535,11 @@ export function apply(ctx: Context, rawConfig: Config): void {
   // older installers, so the plugin only declares its custom-page policy here.
   // Without a settings service the plugin still serves its models; it simply has
   // no user-editable section.
-  installSettingsSectionCompat(ctx, CODEBUDDY_SETTINGS_NS, () => {
-    // A live edit lands in the settings document with only the namespace in the
-    // event payload, so re-read the section rather than trusting a pushed value.
-    const next = current().authFile
-    store.setCliPath(next)
+  // A live edit lands in the settings document with only the namespace in the
+  // event payload, so re-read the section rather than trusting a pushed value.
+  // The managed-forms namespace is the Loader entry id, not the legacy constant.
+  installSettingsSectionCompat(ctx, settingsCompatNamespace(ctx), () => {
+    onLiveConfigChanged()
   })
 
   let stopped = false

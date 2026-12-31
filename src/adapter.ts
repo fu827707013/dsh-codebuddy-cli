@@ -332,12 +332,38 @@ export function createCodeBuddyAdapter(options: CodeBuddyAdapterOptions): CodeBu
   // the host reads these fields for every image-bearing turn.
   assertImageBudgets()
 
+  /**
+   * Memoized descriptor build.
+   *
+   * pi-ai's `getModel`/`getModels` are hot paths: every model resolution,
+   * prepareCall and listModels reaches the provider's `getModels()`. The live
+   * inputs are all stable identities between changes — the catalog array
+   * (`CodeBuddyCatalog.set` replaces it), the frozen volatile overrides
+   * snapshot, and the shim origin — so an unchanged lookup reuses the built
+   * descriptors instead of rebuilding every model. Reading `modelOverrides()`
+   * is O(1) (volatile `.get()`), and a changed snapshot invalidates the cache.
+   */
+  let builtModels: {
+    catalog: readonly CodeBuddyModelInfo[]
+    overrides: CodeBuddyModelOverrides | undefined
+    baseUrl: string
+    models: Model<Api>[]
+  } | undefined
   const buildModels = (): Model<Api>[] => {
     // The OpenAI SDK pi-ai drives appends `/chat/completions` to baseURL,
     // so the shim's routes line up with the `/v1` prefix in place.
     const baseUrl = `${shim.baseUrl()}/v1`
     const overrides = modelOverrides?.()
-    return catalog.current().map(info => toPiModel(info, baseUrl, overrides?.[info.id]))
+    const entries = catalog.current()
+    if (builtModels !== undefined
+      && builtModels.catalog === entries
+      && builtModels.overrides === overrides
+      && builtModels.baseUrl === baseUrl) {
+      return builtModels.models
+    }
+    const models = entries.map(info => toPiModel(info, baseUrl, overrides?.[info.id]))
+    builtModels = { catalog: entries, overrides, baseUrl, models }
+    return models
   }
 
   const base = createProvider({

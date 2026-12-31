@@ -4,35 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import * as CodeBuddy from '../src/index.ts'
-
-/**
- * Minimal stand-in for the settings service.
- *
- * DSH 0.2.1's real `SettingsForms` injects the host's `configEditor` and
- * `profileContext`, neither of which exists outside a booted profile — so a test
- * that mounted the real provider would fail on host plumbing rather than on this
- * plugin. This fake exposes exactly the surface the plugin uses (`describe` and
- * `update`) and stores edits so a write can be read back.
- */
-function mountMemorySettings(ctx: Context): void {
-  let value: Record<string, unknown> = {}
-  ctx.provide('settings', {
-    describe: () => [{
-      ns: CodeBuddy.CODEBUDDY_SETTINGS_NS as SettingsNamespace,
-      value: structuredClone(value),
-      revision: 1,
-      autoGenerate: false,
-      applies: 'live',
-    }],
-    update: async (ns: string, patch: Record<string, unknown>) => {
-      if (ns !== CodeBuddy.CODEBUDDY_SETTINGS_NS) return
-      value = { ...value, ...patch }
-    },
-    configure: () => () => {},
-  } as never)
-}
+import { mountCodeBuddy, mountMemorySettings, writeLiveConfig } from './live-config-support.ts'
 
 let context: Context | undefined
 let root: string | undefined
@@ -53,8 +26,8 @@ describe('CodeBuddy Host settings integration', () => {
     const ctx = new Context()
     context = ctx
     await ctx.plugin(LlmRuntime)
-    mountMemorySettings(ctx)
-    await ctx.plugin(CodeBuddy, {})
+    const settings = mountMemorySettings(ctx)
+    await mountCodeBuddy(ctx, {})
 
     // Registration rides on the loopback shim's listening event.
     await vi.waitFor(() => {
@@ -118,6 +91,9 @@ describe('CodeBuddy Host settings integration', () => {
     await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { authFile: '/tmp/other-codebuddy.info' })
     const updated = ctx.settings.describe().find(entry => entry.ns === CodeBuddy.CODEBUDDY_SETTINGS_NS)
     expect((updated?.value as Record<string, unknown>)['authFile']).toBe('/tmp/other-codebuddy.info')
+    // The plugin never touched describe() itself; both calls are this test's
+    // own persistence checks (the section lookup above and this one).
+    expect(settings.describe).toHaveBeenCalledTimes(2)
   })
 
   it('serves the fallback roster until upstream arrives and keeps dispatch whole', async () => {
@@ -127,8 +103,8 @@ describe('CodeBuddy Host settings integration', () => {
     const ctx = new Context()
     context = ctx
     await ctx.plugin(LlmRuntime)
-    mountMemorySettings(ctx)
-    await ctx.plugin(CodeBuddy, {})
+    const settings = mountMemorySettings(ctx)
+    const plugin = await mountCodeBuddy(ctx, {})
 
     await vi.waitFor(() => {
       expect(ctx.llm.listProviders().map(provider => provider.id)).toContain('codebuddy-cli')
@@ -143,7 +119,7 @@ describe('CodeBuddy Host settings integration', () => {
     // fallback row stays offered and the card flags the catalog as fallback.
     // The selection narrows the picker once an upstream catalog replaces it
     // (covered by tests/adapter-list-models.spec.ts).
-    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: ['glm-5.3', 'hy4-preview'] })
+    await writeLiveConfig(ctx, plugin, settings, { enabledModels: ['glm-5.3', 'hy4-preview'] }, 2)
     const after = await ctx.llm.listModels('codebuddy-cli')
     expect(after.length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
 
@@ -153,7 +129,7 @@ describe('CodeBuddy Host settings integration', () => {
     expect(resolved.id).toBe('kimi-k3-1')
 
     // Clearing the selection restores the whole roster.
-    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: [] })
+    await writeLiveConfig(ctx, plugin, settings, { enabledModels: [] }, 3)
     const restored = await ctx.llm.listModels('codebuddy-cli')
     expect(restored.length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
 
@@ -161,7 +137,7 @@ describe('CodeBuddy Host settings integration', () => {
     // upstream may serve those ids even though the bundled list does not. The
     // fallback stays whole; once upstream answers, the picker goes empty and
     // the card surfaces the unknown ids instead (#18).
-    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, { enabledModels: ['retired-a', 'retired-b'] })
+    await writeLiveConfig(ctx, plugin, settings, { enabledModels: ['retired-a', 'retired-b'] }, 4)
     expect((await ctx.llm.listModels('codebuddy-cli')).length).toBe(CodeBuddy.FALLBACK_CODEBUDDY_MODELS.length)
   })
 
@@ -172,8 +148,8 @@ describe('CodeBuddy Host settings integration', () => {
     const ctx = new Context()
     context = ctx
     await ctx.plugin(LlmRuntime)
-    mountMemorySettings(ctx)
-    await ctx.plugin(CodeBuddy, {})
+    const settings = mountMemorySettings(ctx)
+    const plugin = await mountCodeBuddy(ctx, {})
 
     await vi.waitFor(() => {
       expect(ctx.llm.listProviders().map(provider => provider.id)).toContain('codebuddy-cli')
@@ -181,17 +157,18 @@ describe('CodeBuddy Host settings integration', () => {
 
     expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'glm-5.3')).context?.contextWindow).toBe(1_000_000)
 
-    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, {
+    await writeLiveConfig(ctx, plugin, settings, {
       modelOverrides: { 'glm-5.3': { contextWindow: 330_000 } },
-    })
+    }, 2)
     expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'glm-5.3')).context?.contextWindow).toBe(330_000)
     // Other models keep their catalog value.
     expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'kimi-k3-1')).context?.contextWindow).toBe(1_000_000)
 
     // An override at or above the catalog value is ignored (only narrowing).
-    await ctx.settings.update(CodeBuddy.CODEBUDDY_SETTINGS_NS, {
+    await writeLiveConfig(ctx, plugin, settings, {
       modelOverrides: { 'glm-5.3': { contextWindow: 2_000_000 } },
-    })
+    }, 3)
     expect((await ctx.llm.resolveModelInfo('codebuddy-cli', 'glm-5.3')).context?.contextWindow).toBe(1_000_000)
+    expect(settings.describe).not.toHaveBeenCalled()
   })
 })
